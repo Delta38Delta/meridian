@@ -1,0 +1,284 @@
+# Meridian Adjustment Engine — Mathematical Specification
+
+This document is the authoritative description of what `engine/` computes.
+The code implements this specification; if the two ever disagree, that is
+a bug in the code. It is written so another geomatics professional can
+check every number the software produces by hand, without reading the
+source.
+
+Scope: **2D horizontal network adjustment only** (v1). See section 9 for
+what is explicitly out of scope and why.
+
+## 1. Coordinate system and units
+
+* All points live on a single, consistent, planar (grid) coordinate
+  system: Easting (E) and Northing (N), in one linear unit the project
+  declares once (the examples in this repository use meters; nothing in
+  the engine assumes a specific unit — it only assumes all distances and
+  coordinates use the same one).
+* **The engine does not perform any distance reduction.** A "distance
+  observation" is defined to be a horizontal distance already on the
+  project's grid. If your source data is a slope distance, or a ground
+  (non-grid) distance, you must reduce it to a horizontal grid distance
+  *before* giving it to this software. Silently treating a slope or
+  ground distance as a horizontal grid distance would produce a
+  plausible-looking but wrong adjustment, which is exactly the failure
+  mode this project is designed to avoid.
+* Azimuths, bearings, and horizontal angles are all clockwise from
+  **North**, stored internally in radians in [0, 2π), and presented to
+  users in decimal degrees in [0°, 360°). "North" here means whatever
+  direction the project's grid calls North (true, grid, or assumed) —
+  the engine does not know or care which, and does not apply a
+  convergence-angle correction between them. State your assumption
+  explicitly in your own project notes.
+
+## 2. Data model
+
+* **Point**: `id`, `easting`, `northing`, `kind` (`fixed` or `free`),
+  `description`.
+  * `fixed`: treated as error-free control. Its coordinates are held
+    exactly throughout the adjustment and contribute no unknowns.
+    **v1 does not model uncertainty in control coordinates** — see
+    section 9.
+  * `free`: an unknown point. Its given coordinates are the
+    *approximate* (starting) coordinates for the iteration, not a
+    result.
+* **Observation**: `id`, `obs_type` (`distance` | `azimuth` | `angle`),
+  `from_point`, `to_point`, `at_point` (angle only), `value`, `std_dev`,
+  `std_dev_unit` (`sec` or `deg`; irrelevant for distances), `note`.
+  * `distance`: horizontal distance from `from_point` to `to_point`.
+  * `azimuth`: direction from `from_point` to `to_point`, clockwise from
+    North.
+  * `angle`: the **angle right** at a station, i.e. the clockwise angle
+    from the backsight direction to the foresight direction. Field
+    mapping: `from_point` = station (where the instrument is),
+    `to_point` = backsight, `at_point` = foresight. This is computed
+    purely from the three points' coordinates — no station-orientation
+    unknown is introduced, which is the standard formulation for
+    coordinate-based (as opposed to traverse-bearing-based) angle
+    adjustment.
+* Every observation standard deviation must be supplied and must be
+  strictly positive. There is no default/assumed precision anywhere in
+  the engine: a missing or non-positive `std_dev` is a validation error,
+  not a silently-applied guess.
+
+## 3. Observation equations and partial derivatives
+
+Let point `A` have current coordinates `(E_A, N_A)`, point `B` have
+`(E_B, N_B)`, and define `dE = E_B - E_A`, `dN = N_B - N_A`,
+`d = sqrt(dE² + dN²)`.
+
+### 3.1 Distance
+
+```
+computed = d
+∂d/∂E_A = -dE/d   ∂d/∂N_A = -dN/d
+∂d/∂E_B =  dE/d   ∂d/∂N_B =  dN/d
+```
+
+### 3.2 Azimuth
+
+```
+computed = atan2(dE, dN)     (wrapped to [0, 2π))
+∂az/∂dE =  dN / d²           ∂az/∂dN = -dE / d²
+∂az/∂E_A = -∂az/∂dE   ∂az/∂N_A = -∂az/∂dN
+∂az/∂E_B =  ∂az/∂dE   ∂az/∂N_B =  ∂az/∂dN
+```
+
+(`atan2(dE, dN)` rather than the more common `atan2(dN, dE)` because
+azimuth is measured from North, not from East — this is the one place
+the "clockwise from North" convention shows up directly in the
+calculus. `engine/geometry.py::azimuth` implements exactly these six
+partials and is checked against central finite differences in
+`tests/test_geometry.py`.)
+
+### 3.3 Angle (angle right, station/backsight/foresight)
+
+An angle observation is computed as the difference of two azimuths from
+the station:
+
+```
+angle = wrap( azimuth(station → foresight) − azimuth(station → backsight) )
+```
+
+Its partials are the corresponding sums/differences of the two
+azimuths' partials (the station point appears in both azimuths; the
+backsight and foresight each appear in only one). See
+`engine/geometry.py::horizontal_angle` for the exact assembly.
+
+### 3.4 Angular wraparound
+
+Two different wraps are used for two different purposes, and conflating
+them is a classic source of bugs:
+
+* **Computed values** (azimuths, angles) are wrapped to `[0, 2π)` —
+  `wrap_0_2pi`. This is just "a compass direction is always reported as
+  a positive number less than 360°".
+* **Misclosures** (observed − computed) are wrapped to `(−π, π]` —
+  `wrap_pm_pi`. This is the one that actually matters numerically: it
+  ensures an observation of 359.999° against a computed value of 0.001°
+  produces a misclosure of about −0.002°, not +359.998°. Without this,
+  Gauss-Newton would take a huge, wrong first step whenever the true
+  value straddles the 0°/360° line. `tests/test_adjustment.py::
+  test_azimuth_wraparound_handled_correctly` is a worked example of
+  exactly this situation.
+
+## 4. Weighting model
+
+Each observation is weighted by `w = 1 / std_dev²`, with `std_dev`
+converted to radians for azimuth/angle observations. **Observations are
+assumed statistically independent — the weight matrix is diagonal.**
+There is no modeling of correlation between observations (e.g. between
+two angles read from the same instrument setup) in v1. If your
+observations do have known correlations, this engine will understate
+how much they reinforce or conflict with each other.
+
+## 5. Nonlinear weighted least squares
+
+Unknowns `x` are the `(E, N)` corrections for every FREE point, ordered
+by sorted point id (`Network.free_point_ids()`); fixed points contribute
+no unknowns.
+
+Each iteration:
+
+1. At the current coordinates, compute for every observation its
+   computed value and misclosure `b_i = observed_i − computed_i`
+   (wrapped per §3.4 for angular types), and the row of the Jacobian
+   `A` holding the analytic partials from §3 (zero in columns for any
+   point that is fixed or not involved in that observation).
+2. Scale rows by `sqrt(weight_i)` to get `A_w`, `b_w`.
+3. Solve the linear least-squares problem `min ||A_w·dx − b_w||²` for
+   `dx` via `numpy.linalg.lstsq`, i.e. via the **SVD of `A_w`** — not by
+   forming and inverting the normal matrix `AᵀWA`. Forming `AᵀWA`
+   squares the matrix's condition number; solving via SVD (or
+   equivalently QR) is standard practice specifically because it is
+   numerically stable for poorly-conditioned networks and because the
+   SVD's singular values double as a rank/datum-defect diagnostic for
+   free (§7).
+4. Update every free point's coordinates by `dx` and repeat.
+
+**Convergence criterion**: the loop stops when
+`max(abs(dx)) < coord_tol` (default `1e-5`, in the project's linear
+unit) after a given iteration. **Maximum iterations**: default 30. If
+the tolerance is not met within that many iterations, the engine
+reports `AdjustmentStatus.NOT_CONVERGED` and does **not** return the
+last iterate as a solution — no coordinates, statistics, or report
+numbers are presented as if they were a valid adjustment.
+
+## 6. Diagnostics (checked before trusting any solution)
+
+Checked, in this order, every run:
+
+1. **Insufficient observations**: `degrees_of_freedom =
+   n_observations − n_unknowns`. If negative, the engine stops before
+   attempting a solve (`AdjustmentStatus.INSUFFICIENT_OBSERVATIONS`).
+2. **Disconnected network**: a graph is built where two points are
+   adjacent if they co-occur in an observation; if any free point
+   cannot reach a fixed point through that graph, the engine stops
+   (`AdjustmentStatus.DISCONNECTED_NETWORK`) and names the unreachable
+   points. A network with zero fixed points is, by construction, fully
+   disconnected under this check.
+3. **Numerical rank deficiency**: after convergence, the singular
+   values of the final weighted Jacobian are inspected
+   (`engine/diagnostics.py::check_rank`). A rank below the number of
+   unknowns means a datum defect — for example, a network connected by
+   angles only, with just one fixed point, where overall rotation and
+   scale are mathematically free to be anything (angles are invariant
+   to rotating or uniformly scaling the whole free-point configuration
+   about the fixed point). This is caught *even though* the network
+   passed the redundancy and connectivity checks, because it is a
+   structural property of the observation types, not of the graph.
+   `AdjustmentStatus.RANK_DEFICIENT` is reported with the deficiency
+   count; **the engine never invents a constraint to force a solution**.
+
+## 7. Statistics
+
+Let `r = degrees_of_freedom = n_observations − n_unknowns` (redundancy),
+`Qxx = (A_wᵀA_w)⁻¹` (the unknowns' cofactor matrix, obtained from the
+converged solve's SVD as `V·S⁻²·Vᵀ`, never by a separate matrix
+inversion), and `WSS` the weighted sum of squared residuals at
+convergence.
+
+* **Estimated variance factor**: `σ₀² = WSS / r`, defined only when
+  `r > 0`.
+* **Global chi-square consistency test**: two-sided test of
+  `H₀: σ₀² == 1` (i.e. the stated observation precisions are correct),
+  comparing `WSS` against the `χ²(r)` distribution at the chosen
+  confidence level. A statistic above the upper critical value suggests
+  the data disagrees with the stated precisions by more than chance
+  (blunder, or optimistic std devs); below the lower critical value
+  suggests the stated std devs are pessimistic. **Only meaningful when
+  `r > 0`**; reported as not-applicable otherwise.
+* **Coordinate covariance and error ellipses**: `Cx = σ₀² · Qxx`. For
+  each free point, the 2×2 `(E, N)` block of `Cx` is eigen-decomposed;
+  the semi-axes of the confidence ellipse are
+  `sqrt(2 · F_{1-α}(2, r) · eigenvalue)`, using the **F-distribution**
+  (not chi-square) because `σ₀²` is *estimated*, not known a priori —
+  this is the standard approach (Ghilani, *Adjustment Computations*).
+  When `r == 0` there is no estimated variance factor to scale by, and
+  the engine falls back to treating the input std devs as exactly
+  correct (`σ₀² = 1`) with a chi-square(2) scaling instead — and labels
+  that ellipse as not statistically tested, rather than silently
+  presenting it the same way as a tested one.
+* **Standardized residuals**: `v_i / sqrt(σ₀² · Qvv_ii)`, where
+  `Qvv = Qll − A·Qxx·Aᵀ` is the residuals' cofactor matrix and
+  `Qll = diag(1/weight)` (independent observations). Flagged when
+  `|standardized residual| ≥` a user-configurable threshold (default 3).
+
+  **Limitation — internal studentization and self-masking.** `σ₀²` is
+  estimated from the very residuals being tested. In a low-redundancy
+  network, a single blunder can inflate the estimated `σ₀²` enough to
+  partly mask itself: as a blunder's magnitude grows without bound, its
+  own standardized residual asymptotically approaches (but cannot
+  exceed) roughly `sqrt(r)` once it dominates `WSS` — so in a network
+  with `r = 2`, no blunder of any size in a single observation can ever
+  produce a standardized residual above about 1.4, regardless of the
+  flag threshold. More redundant, well-distributed observations shrink
+  this effect. This is a property of the statistics, not a software bug
+  — `tests/test_adjustment.py` and the sample project in `examples/`
+  are deliberately built with enough redundancy that the included
+  blunder *can* be flagged, and the phenomenon itself is worth knowing
+  when a network "passes" despite an obvious-looking error.
+  **Flags are a prompt for professional judgement, never an
+  automatic accept/reject rule** — they do not prove a specific
+  observation is wrong, and an adjustment that passes every statistical
+  check still does not independently verify that the supplied fixed
+  control is actually correct.
+
+## 8. What the engine guarantees (and what it refuses to do)
+
+* Never presents a non-converged iterate as a solution.
+* Never invents a constraint to force a rank-deficient network to solve.
+* Never auto-removes, auto-downweights, or otherwise silently alters an
+  observation based on its residual. Flagging is purely informational.
+* Never defaults a missing or non-positive standard deviation.
+* Reports every diagnostic failure (insufficient observations,
+  disconnection, rank deficiency, non-convergence) with enough detail
+  (which points, which deficiency count) to act on, not just a generic
+  "failed".
+
+## 9. Explicitly out of scope for v1 (do not assume these work)
+
+* **Constrained adjustment with control-coordinate uncertainty.** All
+  `fixed` points are currently treated as error-free. The engine's
+  internal structure (observation equations driven purely by partials
+  with respect to unknown coordinates, cofactor propagation via `Qxx`)
+  is designed so that promoting a fixed point to "weighted control"
+  later — adding its own 2 unknowns plus pseudo-observations of its a
+  priori coordinates with a stated uncertainty — is additive: it does
+  not require re-deriving any observation equation in §3. It is not
+  implemented, and no "fixed" point's uncertainty is used anywhere in
+  the current statistics.
+* **Correlated observations.** The weight matrix is always diagonal.
+* 1D / vertical (levelling) networks.
+* Full 3D adjustment.
+* GNSS vector observations with full covariance matrices.
+* Instrument and target height corrections, and any distance reduction
+  (slope-to-horizontal, ground-to-grid, sea-level/scale-factor
+  corrections).
+* Survey instrument error models (e.g. EDM scale/offset, circle
+  graduation errors).
+
+None of the above is silently approximated by something else; they are
+simply not present. Do not rely on this software for them until a later
+version explicitly states they are implemented and tested.

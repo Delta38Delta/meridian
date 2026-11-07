@@ -1,0 +1,158 @@
+"""Plain-text adjustment report generation.
+
+The report is the traceability artifact: given the inputs and this
+report, another professional should be able to reproduce every number
+without re-running the software. It never describes a non-converged or
+datum-deficient result as "adjusted coordinates".
+"""
+
+from __future__ import annotations
+
+from .adjustment import AdjustmentResult, AdjustmentStatus
+from .model import Network, ObservationType, PointKind
+
+_OBS_LABEL = {
+    ObservationType.DISTANCE: "Distance",
+    ObservationType.AZIMUTH: "Azimuth",
+    ObservationType.ANGLE: "Angle",
+}
+
+
+def _fmt(x, digits=4):
+    if x is None:
+        return "n/a"
+    return f"{x:.{digits}f}"
+
+
+def generate_report(network: Network, result: AdjustmentResult, title: str = "Survey Network Adjustment Report") -> str:
+    lines: list[str] = []
+    w = lines.append
+
+    w("=" * len(title))
+    w(title)
+    w("=" * len(title))
+    w("")
+    w(f"Status: {result.status.value}")
+    w(f"Message: {result.message}")
+    w("")
+
+    w("-- Input points --")
+    w(f"{'id':<15}{'kind':<8}{'easting':>14}{'northing':>14}  description")
+    for pid, p in sorted(network.points.items()):
+        w(f"{pid:<15}{p.kind.value:<8}{p.easting:>14.4f}{p.northing:>14.4f}  {p.description}")
+    w("")
+
+    w("-- Input observations --")
+    w(f"{'id':<15}{'type':<15}{'from':<8}{'to':<8}{'at':<8}{'value':>14}{'std dev':>12}  unit")
+    for o in network.observations:
+        unit = "m" if o.obs_type == ObservationType.DISTANCE else o.std_dev_unit.value
+        w(
+            f"{o.id:<15}{_OBS_LABEL[o.obs_type]:<15}{o.from_point:<8}{o.to_point:<8}"
+            f"{(o.at_point or ''):<8}{o.value:>14.5f}{o.std_dev:>12.4f}  {unit}"
+        )
+    w("")
+
+    if result.connectivity and not result.connectivity.is_connected:
+        w("-- Connectivity --")
+        w(f"Unreachable free points: {', '.join(result.connectivity.unreachable_free_points)}")
+        w("")
+
+    if result.redundancy:
+        w("-- Redundancy --")
+        w(f"Observations: {result.redundancy.n_observations}")
+        w(f"Unknowns:     {result.redundancy.n_unknowns}")
+        w(f"Degrees of freedom (redundancy): {result.redundancy.degrees_of_freedom}")
+        w("")
+
+    if result.rank and result.rank.rank_deficient:
+        w("-- Rank check --")
+        w(f"Rank-deficient by {result.rank.deficiency} (rank {result.rank.rank} of {result.rank.n_unknowns}).")
+        w("Likely a datum defect (insufficient fixed control, or missing distance/azimuth to fix orientation/scale).")
+        w("")
+
+    if result.convergence_history:
+        w("-- Convergence history --")
+        for rec in result.convergence_history:
+            w(f"  iteration {rec.iteration}: max|correction| = {rec.max_abs_correction:.8f}")
+        w("")
+
+    if result.status != AdjustmentStatus.CONVERGED:
+        w("No valid adjustment was produced. Coordinates below (if any) are NOT a solution.")
+        w("")
+        return "\n".join(lines)
+
+    w("-- Adjusted coordinates --")
+    w(
+        f"{'id':<15}{'easting':>14}{'northing':>14}{'corr E':>12}{'corr N':>12}"
+        f"{'std E':>10}{'std N':>10}"
+    )
+    for pid in sorted(result.points):
+        pr = result.points[pid]
+        if pr.kind == PointKind.FIXED:
+            w(f"{pid:<15}{pr.easting:>14.4f}{pr.northing:>14.4f}{'fixed':>12}{'':>12}{'':>10}{'':>10}")
+        else:
+            w(
+                f"{pid:<15}{pr.easting:>14.4f}{pr.northing:>14.4f}"
+                f"{pr.correction_e:>12.4f}{pr.correction_n:>12.4f}"
+                f"{_fmt(pr.std_dev_e, 4):>10}{_fmt(pr.std_dev_n, 4):>10}"
+            )
+    w("")
+
+    w(f"-- Error ellipses (confidence level shown per point) --")
+    for pid in sorted(result.points):
+        pr = result.points[pid]
+        if pr.kind == PointKind.FIXED or pr.error_ellipse is None:
+            continue
+        el = pr.error_ellipse
+        flag = "" if el.applicable else "  [NOTE: " + el.note + "]"
+        w(
+            f"  {pid}: semi-major={el.semi_major:.4f}, semi-minor={el.semi_minor:.4f}, "
+            f"azimuth of major axis={el.azimuth_of_major_axis_deg:.2f} deg, "
+            f"confidence={el.confidence_level:.0%}{flag}"
+        )
+    w("")
+
+    w("-- Adjusted observations and residuals --")
+    w(f"{'id':<15}{'type':<15}{'observed':>14}{'computed':>14}{'residual':>12}{'std.resid':>12}  flag")
+    for obr in result.observations:
+        sr = obr.standardized_residual
+        std_val = _fmt(sr.standardized_value, 2) if sr else "n/a"
+        flag = "FLAGGED" if (sr and sr.flagged) else ""
+        w(
+            f"{obr.id:<15}{_OBS_LABEL[obr.obs_type]:<15}{obr.observed_value:>14.5f}"
+            f"{obr.computed_value:>14.5f}{obr.residual:>12.5f}{std_val:>12}  {flag}"
+        )
+    w("")
+
+    if result.variance_factor:
+        vf = result.variance_factor
+        w("-- Variance factor --")
+        w(f"Weighted sum of squared residuals: {vf.weighted_sum_of_squares:.6f}")
+        w(f"Degrees of freedom: {vf.degrees_of_freedom}")
+        if vf.applicable:
+            w(f"Estimated variance factor (sigma0^2): {vf.sigma0_squared:.6f}")
+        else:
+            w("Estimated variance factor: not applicable (degrees of freedom <= 0).")
+        w("")
+
+    if result.chi_square_test:
+        cs = result.chi_square_test
+        w("-- Global chi-square consistency test --")
+        if cs.applicable:
+            w(f"Statistic (WSS): {cs.statistic:.6f}, dof={cs.degrees_of_freedom}, alpha={cs.alpha}")
+            w(f"Acceptance interval: [{cs.lower_critical:.4f}, {cs.upper_critical:.4f}]")
+            w(f"Result: {'PASSED' if cs.passed else 'FAILED'} -- consistent with stated observation precisions" if cs.passed else
+              f"Result: {'PASSED' if cs.passed else 'FAILED'} -- residuals inconsistent with stated observation precisions (check for blunders or misestimated std devs)")
+        else:
+            w(f"Not applicable: {cs.note}")
+        w("")
+
+    w(
+        "NOTE: standardized-residual flags and the global chi-square test are statistical "
+        "indicators under the stated observation precisions. They require professional "
+        "judgement to interpret, do not by themselves prove any single observation is wrong, "
+        "and this adjustment does not independently verify the accuracy of the supplied fixed "
+        "control coordinates."
+    )
+
+    return "\n".join(lines)

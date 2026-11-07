@@ -1,0 +1,92 @@
+==========================
+Sample Traverse Adjustment
+==========================
+
+Status: converged
+Message: Converged in 4 iteration(s).
+
+-- Input points --
+id             kind           easting      northing  description
+A              fixed        1000.0000     1000.0000  control monument
+B              fixed        1120.0000     1000.0000  control monument
+C              free         1145.0000     1070.0000  traverse point
+D              free         1070.0000     1150.0000  traverse point
+E              free         1010.0000     1110.0000  traverse point
+
+-- Input observations --
+id             type           from    to      at               value     std dev  unit
+az_AB          Azimuth        A       B                     90.00000      3.0000  sec
+d_BC           Distance       B       C                     85.44604      0.0100  m
+d_CD           Distance       C       D                    106.30146      0.0100  m
+d_DE           Distance       D       E                     89.43572      0.0100  m
+d_EA           Distance       E       A                    120.00000      0.0100  m
+ang_B          Angle          B       A       C            110.55604      3.0000  sec
+ang_C          Angle          C       B       D            118.25914      3.0000  sec
+ang_D          Angle          D       C       E            104.62087      3.0000  sec
+ang_E          Angle          E       D       A            116.56505      3.0000  sec
+d_AC           Distance       A       C                    170.00000      0.0100  m
+d_BD           Distance       B       D                    164.92423      0.0100  m
+d_CE           Distance       C       E                    155.24175      0.0100  m
+d_AB           Distance       A       B                    120.00000      0.0100  m
+d_AD           Distance       A       D                    178.88544      0.0100  m
+d_BE           Distance       B       E                    169.70563      0.0100  m
+ang_A          Angle          A       E       B             90.00000      3.0000  sec
+ang_B2         Angle          B       C       A            249.44395      3.0000  sec
+d_DA_blunder   Distance       D       A                    178.96544      0.0100  m
+
+-- Redundancy --
+Observations: 18
+Unknowns:     6
+Degrees of freedom (redundancy): 12
+
+-- Convergence history --
+  iteration 1: max|correction| = 10.99249976
+  iteration 2: max|correction| = 0.97414003
+  iteration 3: max|correction| = 0.00635254
+  iteration 4: max|correction| = 0.00000053
+
+-- Adjusted coordinates --
+id                    easting      northing      corr E      corr N     std E     std N
+A                   1000.0000     1000.0000       fixed                                
+B                   1120.0000     1000.0000       fixed                                
+C                   1150.0053     1080.0143      5.0053     10.0143    0.0039    0.0101
+D                   1080.0079     1160.0142     10.0079     10.0142    0.0105    0.0092
+E                   1000.0009     1120.0118     -9.9991     10.0118    0.0031    0.0110
+
+-- Error ellipses (confidence level shown per point) --
+  C: semi-major=0.0298, semi-minor=0.0047, azimuth of major axis=19.41 deg, confidence=95%
+  D: semi-major=0.0295, semi-minor=0.0252, azimuth of major axis=107.52 deg, confidence=95%
+  E: semi-major=0.0306, semi-minor=0.0086, azimuth of major axis=2.95 deg, confidence=95%
+
+-- Adjusted observations and residuals --
+id             type                 observed      computed    residual   std.resid  flag
+az_AB          Azimuth              90.00000      90.00000     0.00000        0.00  
+d_BC           Distance             85.44604      85.45526    -0.00923       -0.52  
+d_CD           Distance            106.30146     106.29970     0.00175        0.10  
+d_DE           Distance             89.43572      89.44996    -0.01425       -0.82  
+d_EA           Distance            120.00000     120.01184    -0.01184       -0.67  
+ang_B          Angle               110.55604     110.55601     0.00003        0.03  
+ang_C          Angle               118.25914     118.25907     0.00008        0.09  
+ang_D          Angle               104.62087     104.62052     0.00035        0.42  
+ang_E          Angle               116.56505     116.56484     0.00021        0.25  
+d_AC           Distance            170.00000     170.01139    -0.01139       -0.59  
+d_BD           Distance            164.92423     164.93608    -0.01185       -0.64  
+d_CE           Distance            155.24175     155.24535    -0.00360       -0.18  
+d_AB           Distance            120.00000     120.00000     0.00000        0.00  
+d_AD           Distance            178.88544     178.90163    -0.01619       -0.87  
+d_BE           Distance            169.70563     169.71335    -0.00773       -0.40  
+ang_A          Angle                90.00000      89.99956     0.00044        0.51  
+ang_B2         Angle               249.44395     249.44399    -0.00003       -0.03  
+d_DA_blunder   Distance            178.96544     178.90163     0.06381        3.42  FLAGGED
+
+-- Variance factor --
+Weighted sum of squared residuals: 51.610207
+Degrees of freedom: 12
+Estimated variance factor (sigma0^2): 4.300851
+
+-- Global chi-square consistency test --
+Statistic (WSS): 51.610207, dof=12, alpha=0.05
+Acceptance interval: [4.4038, 23.3367]
+Result: FAILED -- residuals inconsistent with stated observation precisions (check for blunders or misestimated std devs)
+
+NOTE: standardized-residual flags and the global chi-square test are statistical indicators under the stated observation precisions. They require professional judgement to interpret, do not by themselves prove any single observation is wrong, and this adjustment does not independently verify the accuracy of the supplied fixed control coordinates.

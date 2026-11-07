@@ -1,0 +1,135 @@
+"""Data model for a 2D horizontal survey network.
+
+Conventions (see docs/ENGINE.md for full detail):
+
+* Coordinates are Easting (E) and Northing (N) on a single, consistent
+  planar (grid) coordinate system, in a linear unit the project declares
+  once (default: meters). This engine does NOT reduce slope distances to
+  horizontal, or ground distances to grid distances -- it assumes the
+  caller has already done so, and "DistanceObservation" is documented as
+  a horizontal, grid distance. Supplying anything else silently would
+  produce a plausible-looking but wrong adjustment, so callers must not
+  do that.
+* Azimuths/bearings/angles are stored internally in radians, clockwise
+  from North, in [0, 2*pi). Import/export and reporting use decimal
+  degrees. azimuth(from, to) = atan2(dE, dN) wrapped to [0, 2*pi).
+* A horizontal angle observation is an "angle right": measured clockwise
+  from the backsight direction to the foresight direction, at the
+  station point, in [0, 2*pi). It is computed purely from coordinates
+  (no station-orientation unknown is introduced).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Optional
+
+
+class PointKind(str, Enum):
+    FIXED = "fixed"      # Treated as error-free control (no uncertainty modeled, v1).
+    FREE = "free"        # Unknown point; coordinates are adjusted.
+
+
+@dataclass
+class Point:
+    id: str
+    easting: float
+    northing: float
+    kind: PointKind = PointKind.FREE
+    description: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.id:
+            raise ValueError("Point id must be a non-empty string")
+
+
+class ObservationType(str, Enum):
+    DISTANCE = "distance"   # Horizontal distance between two points.
+    AZIMUTH = "azimuth"     # Direction from one point to another, clockwise from North.
+    ANGLE = "angle"         # Horizontal angle right, at a station, from backsight to foresight.
+
+
+class AngleUnit(str, Enum):
+    DEGREES = "deg"
+    SECONDS = "sec"   # Arc-seconds; used mainly for standard deviations.
+
+
+@dataclass
+class Observation:
+    """A single observation.
+
+    Field usage by observation type:
+
+    * DISTANCE: from_point, to_point; value in the project's linear unit;
+      std_dev in the same linear unit.
+    * AZIMUTH: from_point, to_point; value in decimal degrees [0,360);
+      std_dev in arc-seconds or decimal degrees (see std_dev_unit).
+    * ANGLE: station (the point the angle is measured AT) is from_point;
+      backsight is to_point; foresight is `at_point`. The observed angle
+      is the clockwise angle from the backsight-to-at_point direction...
+      concretely: from_point = station, to_point = backsight, at_point =
+      foresight. value in decimal degrees [0,360); std_dev in arc-seconds
+      or decimal degrees.
+
+    An explicit `id` lets the UI and report reference a specific row
+    unambiguously (e.g. when flagging a residual), independent of
+    display order.
+    """
+
+    id: str
+    obs_type: ObservationType
+    from_point: str
+    to_point: str
+    value: float
+    std_dev: float
+    at_point: Optional[str] = None       # Required for ANGLE only (foresight).
+    std_dev_unit: AngleUnit = AngleUnit.SECONDS
+    note: str = ""
+
+    def __post_init__(self) -> None:
+        if self.std_dev <= 0:
+            raise ValueError(
+                f"Observation {self.id}: std_dev must be > 0 (got {self.std_dev}); "
+                "a non-positive standard deviation is not a valid weight."
+            )
+        if self.obs_type == ObservationType.ANGLE and not self.at_point:
+            raise ValueError(f"Observation {self.id}: ANGLE observations require at_point (foresight)")
+
+    def std_dev_radians(self) -> float:
+        """Standard deviation converted to radians, for AZIMUTH/ANGLE observations."""
+        if self.obs_type == ObservationType.DISTANCE:
+            raise ValueError("std_dev_radians() is not defined for DISTANCE observations")
+        if self.std_dev_unit == AngleUnit.SECONDS:
+            return (self.std_dev / 3600.0) * (3.141592653589793 / 180.0)
+        return self.std_dev * (3.141592653589793 / 180.0)
+
+
+@dataclass
+class Network:
+    points: dict[str, Point] = field(default_factory=dict)
+    observations: list[Observation] = field(default_factory=list)
+
+    def add_point(self, point: Point) -> None:
+        if point.id in self.points:
+            raise ValueError(f"Duplicate point id: {point.id}")
+        self.points[point.id] = point
+
+    def add_observation(self, obs: Observation) -> None:
+        for pid in self._referenced_point_ids(obs):
+            if pid not in self.points:
+                raise ValueError(f"Observation {obs.id} references unknown point id: {pid}")
+        self.observations.append(obs)
+
+    @staticmethod
+    def _referenced_point_ids(obs: Observation) -> list[str]:
+        ids = [obs.from_point, obs.to_point]
+        if obs.at_point:
+            ids.append(obs.at_point)
+        return ids
+
+    def free_point_ids(self) -> list[str]:
+        return sorted(pid for pid, p in self.points.items() if p.kind == PointKind.FREE)
+
+    def fixed_point_ids(self) -> list[str]:
+        return sorted(pid for pid, p in self.points.items() if p.kind == PointKind.FIXED)

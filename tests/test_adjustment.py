@@ -1,0 +1,324 @@
+"""Validation tests for the adjustment engine.
+
+Expected values for the "truth" networks are computed in this file with
+plain `math` calls (atan2/hypot/degrees), independently of
+engine/geometry.py, so a bug shared between the engine and its tests
+would have to be duplicated by hand in two different-looking
+expressions. Where a result is hand-checkable (e.g. a 3-4-5 triangle,
+or 30*sqrt(5)), that is noted in a comment.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from engine.adjustment import AdjustmentEngine, AdjustmentStatus
+from engine.model import AngleUnit, Network, Observation, ObservationType, Point, PointKind
+
+
+def true_azimuth_deg(e_from, n_from, e_to, n_to) -> float:
+    return math.degrees(math.atan2(e_to - e_from, n_to - n_from)) % 360.0
+
+
+def true_angle_deg(e_st, n_st, e_bs, n_bs, e_fs, n_fs) -> float:
+    az_bs = true_azimuth_deg(e_st, n_st, e_bs, n_bs)
+    az_fs = true_azimuth_deg(e_st, n_st, e_fs, n_fs)
+    return (az_fs - az_bs) % 360.0
+
+
+def dist_obs(oid, p_from, p_to, value, sigma=0.005):
+    return Observation(id=oid, obs_type=ObservationType.DISTANCE, from_point=p_from, to_point=p_to,
+                        value=value, std_dev=sigma)
+
+
+def az_obs(oid, p_from, p_to, value_deg, sigma_sec=1.0):
+    return Observation(id=oid, obs_type=ObservationType.AZIMUTH, from_point=p_from, to_point=p_to,
+                        value=value_deg, std_dev=sigma_sec, std_dev_unit=AngleUnit.SECONDS)
+
+
+def angle_obs(oid, station, backsight, foresight, value_deg, sigma_sec=2.0):
+    return Observation(id=oid, obs_type=ObservationType.ANGLE, from_point=station, to_point=backsight,
+                        at_point=foresight, value=value_deg, std_dev=sigma_sec, std_dev_unit=AngleUnit.SECONDS)
+
+
+# ---------------------------------------------------------------------------
+# 1. Hand-verifiable exact resection (3-4-5 triangle, scaled)
+# ---------------------------------------------------------------------------
+
+def test_hand_verified_resection_converges_to_known_point():
+    net = Network()
+    net.add_point(Point("A", 0.0, 0.0, PointKind.FIXED))
+    net.add_point(Point("B", 100.0, 0.0, PointKind.FIXED))
+    # Deliberately poor initial guess, well away from the true (40, 30).
+    net.add_point(Point("P", 35.0, 20.0, PointKind.FREE))
+
+    # True P = (40, 30). dist(A,P) = hypot(40,30) = 50 exactly (3-4-5 triangle x10).
+    # dist(B,P) = hypot(60,30) = sqrt(4500) = 30*sqrt(5) = 67.0820393249937 (hand-checkable).
+    net.add_observation(dist_obs("d_AP", "A", "P", 50.0))
+    net.add_observation(dist_obs("d_BP", "B", "P", 30.0 * math.sqrt(5)))
+
+    result = AdjustmentEngine(net).run()
+
+    assert result.status == AdjustmentStatus.CONVERGED
+    assert result.is_valid
+    p = result.points["P"]
+    assert p.easting == pytest.approx(40.0, abs=1e-6)
+    assert p.northing == pytest.approx(30.0, abs=1e-6)
+    for obr in result.observations:
+        assert obr.residual == pytest.approx(0.0, abs=1e-6)
+    # Minimally constrained (dof = 0): variance factor is not estimable.
+    assert result.redundancy.degrees_of_freedom == 0
+    assert result.variance_factor.applicable is False
+
+
+# ---------------------------------------------------------------------------
+# 2. Angular wraparound across the 0/360 boundary
+# ---------------------------------------------------------------------------
+
+def test_azimuth_wraparound_handled_correctly():
+    net = Network()
+    net.add_point(Point("S", 0.0, 0.0, PointKind.FIXED))
+    # True P is just west of due north from S -> azimuth just under 360 deg.
+    true_e, true_n = -1.0, 1000.0
+    # Initial guess is just EAST of due north -> azimuth just above 0 deg.
+    # A naive (unwrapped) obs-minus-computed azimuth misclosure would be
+    # ~+359.9 degrees instead of ~-0.1 degrees, and would send Gauss-Newton
+    # in the wrong direction entirely.
+    net.add_point(Point("P", 1.0, 1000.0, PointKind.FREE))
+
+    true_az = true_azimuth_deg(0, 0, true_e, true_n)
+    assert true_az > 359.9  # sanity: this really does sit right at the wrap boundary
+    true_dist = math.hypot(true_e, true_n)
+
+    net.add_observation(az_obs("az_SP", "S", "P", true_az))
+    net.add_observation(dist_obs("d_SP", "S", "P", true_dist))
+
+    result = AdjustmentEngine(net).run()
+
+    assert result.status == AdjustmentStatus.CONVERGED
+    p = result.points["P"]
+    assert p.easting == pytest.approx(true_e, abs=1e-6)
+    assert p.northing == pytest.approx(true_n, abs=1e-6)
+
+
+# ---------------------------------------------------------------------------
+# 3. Unequal observation precision: tight observation should dominate
+# ---------------------------------------------------------------------------
+
+def test_unequal_precision_weighting_favors_tighter_observation():
+    net = Network()
+    net.add_point(Point("A", 0.0, 0.0, PointKind.FIXED))
+    net.add_point(Point("P", 0.0, 99.0, PointKind.FREE))  # approx, radius ~99 not 100
+
+    az_tight = 0.0      # degrees, sigma = 1 arcsec (very tight)
+    az_loose = 36.0      # degrees, sigma = 10 deg = 36000 arcsec (very loose)
+    sigma_tight_sec = 1.0
+    sigma_loose_sec = 36000.0
+
+    net.add_observation(az_obs("az_tight", "A", "P", az_tight, sigma_tight_sec))
+    net.add_observation(az_obs("az_loose", "A", "P", az_loose, sigma_loose_sec))
+    net.add_observation(dist_obs("d_AP", "A", "P", 100.0, sigma=0.001))
+
+    result = AdjustmentEngine(net).run()
+    assert result.status == AdjustmentStatus.CONVERGED
+
+    p = result.points["P"]
+    adjusted_az = true_azimuth_deg(0, 0, p.easting, p.northing)
+
+    # Hand-computed inverse-variance-weighted mean of the two azimuths.
+    w_tight = 1.0 / sigma_tight_sec ** 2
+    w_loose = 1.0 / sigma_loose_sec ** 2
+    expected_weighted_mean = (w_tight * az_tight + w_loose * az_loose) / (w_tight + w_loose)
+
+    assert adjusted_az == pytest.approx(expected_weighted_mean, abs=1e-3)
+    # The adjusted azimuth must land far closer to the tight observation than the loose one.
+    assert abs(adjusted_az - az_tight) < abs(adjusted_az - az_loose) / 1000.0
+
+
+# ---------------------------------------------------------------------------
+# 4. Redundant network: variance factor / chi-square come out sane
+# ---------------------------------------------------------------------------
+
+def test_redundant_network_variance_factor_is_reasonable():
+    net = Network()
+    net.add_point(Point("A", 0.0, 0.0, PointKind.FIXED))
+    net.add_point(Point("B", 100.0, 0.0, PointKind.FIXED))
+    net.add_point(Point("P", 41.0, 29.0, PointKind.FREE))  # true (40, 30)
+
+    sigma_d = 0.01
+    sigma_a = 2.0  # arcsec
+
+    true_d_ap = math.hypot(40.0, 30.0)
+    true_d_bp = math.hypot(60.0, 30.0)
+    true_az_ap = true_azimuth_deg(0, 0, 40.0, 30.0)
+    true_az_bp = true_azimuth_deg(100.0, 0.0, 40.0, 30.0)
+
+    # Perturb each observation by +/- exactly one std dev, deterministically
+    # (no RNG -> no test flakiness), so overall agreement should be plausible
+    # under the stated precisions but not suspiciously perfect.
+    net.add_observation(dist_obs("d_AP", "A", "P", true_d_ap + sigma_d, sigma_d))
+    net.add_observation(dist_obs("d_BP", "B", "P", true_d_bp - sigma_d, sigma_d))
+    net.add_observation(az_obs("az_AP", "A", "P", true_az_ap + sigma_a / 3600.0, sigma_a))
+    net.add_observation(az_obs("az_BP", "B", "P", true_az_bp - sigma_a / 3600.0, sigma_a))
+
+    result = AdjustmentEngine(net).run()
+
+    assert result.status == AdjustmentStatus.CONVERGED
+    assert result.redundancy.degrees_of_freedom == 2
+    assert result.variance_factor.applicable
+    # sigma0^2 should be of order 1 (perturbations were ~1 sigma), definitely not
+    # wildly off (which would indicate a scaling bug in the weighting).
+    assert 0.01 < result.variance_factor.sigma0_squared < 10.0
+    assert result.chi_square_test.applicable
+
+
+# ---------------------------------------------------------------------------
+# 5. Deliberately incorrect observation: flagged, not silently dropped
+# ---------------------------------------------------------------------------
+
+def test_blunder_is_flagged_and_not_removed():
+    # Four fixed points around an asymmetrically-placed free point, so no
+    # two observations have equal leverage by symmetry.
+    net = Network()
+    net.add_point(Point("A", 0.0, 0.0, PointKind.FIXED))
+    net.add_point(Point("B", 100.0, 0.0, PointKind.FIXED))
+    net.add_point(Point("C", 100.0, 100.0, PointKind.FIXED))
+    net.add_point(Point("D", 0.0, 100.0, PointKind.FIXED))
+    true_p = (37.0, 52.0)
+    net.add_point(Point("P", 35.0, 50.0, PointKind.FREE))
+
+    sigma_d = 0.01
+    true_d_ap = math.hypot(true_p[0] - 0.0, true_p[1] - 0.0)
+    true_d_bp = math.hypot(true_p[0] - 100.0, true_p[1] - 0.0)
+    true_d_cp = math.hypot(true_p[0] - 100.0, true_p[1] - 100.0)
+    true_d_dp = math.hypot(true_p[0] - 0.0, true_p[1] - 100.0)
+
+    net.add_observation(dist_obs("d_AP", "A", "P", true_d_ap, sigma_d))
+    net.add_observation(dist_obs("d_BP", "B", "P", true_d_bp, sigma_d))
+    # Blunder: off by 50 standard deviations.
+    net.add_observation(dist_obs("d_CP", "C", "P", true_d_cp + 50 * sigma_d, sigma_d))
+    net.add_observation(dist_obs("d_DP", "D", "P", true_d_dp, sigma_d))
+    # Azimuth observations too, so redundancy is high enough that this one
+    # blunder cannot inflate the estimated variance factor enough to mask
+    # itself (a known weakness of internally-studentized residuals under
+    # very low redundancy -- see docs/ENGINE.md section 5).
+    sigma_a = 2.0
+    net.add_observation(az_obs("az_AP", "A", "P", true_azimuth_deg(0, 0, *true_p), sigma_a))
+    net.add_observation(az_obs("az_BP", "B", "P", true_azimuth_deg(100, 0, *true_p), sigma_a))
+    net.add_observation(az_obs("az_CP", "C", "P", true_azimuth_deg(100, 100, *true_p), sigma_a))
+    net.add_observation(az_obs("az_DP", "D", "P", true_azimuth_deg(0, 100, *true_p), sigma_a))
+
+    # A second, independent epoch of entirely good observations (all consistent
+    # with true_p), so that the one blundered observation is a small fraction
+    # of total redundancy rather than dominating the whole weighted sum of
+    # squares -- otherwise a single outlier can inflate the *estimated*
+    # variance factor enough to mask itself (self-masking is a known limit of
+    # internally-studentized residuals at low redundancy).
+    net.add_observation(dist_obs("d_AP2", "A", "P", true_d_ap, sigma_d))
+    net.add_observation(dist_obs("d_BP2", "B", "P", true_d_bp, sigma_d))
+    net.add_observation(dist_obs("d_DP2", "D", "P", true_d_dp, sigma_d))
+    net.add_observation(az_obs("az_AP2", "A", "P", true_azimuth_deg(0, 0, *true_p), sigma_a))
+    net.add_observation(az_obs("az_BP2", "B", "P", true_azimuth_deg(100, 0, *true_p), sigma_a))
+    net.add_observation(az_obs("az_CP2", "C", "P", true_azimuth_deg(100, 100, *true_p), sigma_a))
+    net.add_observation(az_obs("az_DP2", "D", "P", true_azimuth_deg(0, 100, *true_p), sigma_a))
+
+    n_obs_in = len(net.observations)
+    result = AdjustmentEngine(net).run()
+
+    assert result.status == AdjustmentStatus.CONVERGED
+    assert len(result.observations) == n_obs_in  # nothing silently dropped
+
+    blunder_result = next(o for o in result.observations if o.id == "d_CP")
+    assert blunder_result.standardized_residual is not None
+    assert blunder_result.standardized_residual.flagged
+    assert abs(blunder_result.standardized_residual.standardized_value) > 3.0
+
+    # The other three observations, consistent with the stated precisions,
+    # should NOT be flagged merely because one of their neighbors is bad.
+    for oid in ("d_AP", "d_BP", "d_DP"):
+        other = next(o for o in result.observations if o.id == oid)
+        assert other.standardized_residual.flagged is False
+
+    # The global test should reject consistency given this blunder.
+    assert result.chi_square_test.applicable
+    assert result.chi_square_test.passed is False
+
+
+# ---------------------------------------------------------------------------
+# 6. Insufficient constraints: each failure mode is detected and reported,
+#    never silently papered over with an invented constraint.
+# ---------------------------------------------------------------------------
+
+def test_insufficient_observations_detected():
+    net = Network()
+    net.add_point(Point("A", 0.0, 0.0, PointKind.FIXED))
+    net.add_point(Point("P", 10.0, 10.0, PointKind.FREE))
+    net.add_observation(dist_obs("d_AP", "A", "P", math.hypot(10, 10)))  # 1 obs, 2 unknowns
+
+    result = AdjustmentEngine(net).run()
+    assert result.status == AdjustmentStatus.INSUFFICIENT_OBSERVATIONS
+    assert result.is_valid is False
+    assert result.redundancy.degrees_of_freedom == -1
+
+
+def test_disconnected_network_detected():
+    net = Network()
+    net.add_point(Point("A", 0.0, 0.0, PointKind.FIXED))
+    net.add_point(Point("P1", 10.0, 10.0, PointKind.FREE))
+    net.add_point(Point("P2", 500.0, 500.0, PointKind.FREE))  # no observation ties this in
+    net.add_observation(dist_obs("d_AP1", "A", "P1", math.hypot(10, 10)))
+    net.add_observation(az_obs("az_AP1", "A", "P1", true_azimuth_deg(0, 0, 10, 10)))
+    # P2 needs its own observations to be solvable at all; give it exactly
+    # enough count but no link back to the fixed point A.
+    net.add_point(Point("P3", 520.0, 520.0, PointKind.FREE))
+    net.add_observation(dist_obs("d_P2P3", "P2", "P3", math.hypot(20, 20)))
+    net.add_observation(az_obs("az_P2P3", "P2", "P3", true_azimuth_deg(500, 500, 520, 520)))
+    # Redundant reverse-direction observations, just to keep total degrees of
+    # freedom non-negative (4 unknowns in this component) without providing
+    # any new geometric information and, crucially, without any link back
+    # to fixed point A.
+    net.add_observation(dist_obs("d_P3P2", "P3", "P2", math.hypot(20, 20)))
+    net.add_observation(az_obs("az_P3P2", "P3", "P2", true_azimuth_deg(520, 520, 500, 500)))
+
+    result = AdjustmentEngine(net).run()
+    assert result.status == AdjustmentStatus.DISCONNECTED_NETWORK
+    assert set(result.connectivity.unreachable_free_points) == {"P2", "P3"}
+
+
+def test_rank_deficient_angle_only_network_with_single_fixed_point():
+    # Angle observations alone cannot fix orientation or scale, no matter
+    # how many redundant angles you add, when only one point is held fixed.
+    a = (0.0, 0.0)
+    p1_true = (10.0, 0.0)
+    p2_true = (5.0, 8.660254)
+
+    net = Network()
+    net.add_point(Point("A", *a, PointKind.FIXED))
+    net.add_point(Point("P1", 9.0, 1.0, PointKind.FREE))
+    net.add_point(Point("P2", 6.0, 8.0, PointKind.FREE))
+
+    ang_a = true_angle_deg(a[0], a[1], p1_true[0], p1_true[1], p2_true[0], p2_true[1])
+    ang_p1 = true_angle_deg(p1_true[0], p1_true[1], a[0], a[1], p2_true[0], p2_true[1])
+    ang_p2 = true_angle_deg(p2_true[0], p2_true[1], a[0], a[1], p1_true[0], p1_true[1])
+
+    net.add_observation(angle_obs("ang_A", "A", "P1", "P2", ang_a))
+    net.add_observation(angle_obs("ang_P1", "P1", "A", "P2", ang_p1))
+    net.add_observation(angle_obs("ang_P2", "P2", "A", "P1", ang_p2))
+    # Fourth observation (a repeat reading) brings dof to 0 without adding
+    # any new geometric information -- scale and rotation are still free.
+    net.add_observation(angle_obs("ang_A_repeat", "A", "P1", "P2", ang_a))
+
+    result = AdjustmentEngine(net).run()
+    assert result.status == AdjustmentStatus.RANK_DEFICIENT
+    assert result.rank.deficiency >= 2  # rotation + scale about the single fixed point
+
+
+def test_no_free_points():
+    net = Network()
+    net.add_point(Point("A", 0.0, 0.0, PointKind.FIXED))
+    net.add_point(Point("B", 100.0, 0.0, PointKind.FIXED))
+    result = AdjustmentEngine(net).run()
+    assert result.status == AdjustmentStatus.NO_FREE_POINTS

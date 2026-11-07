@@ -1,0 +1,542 @@
+// Meridian frontend -- vanilla JS, no build step. Talks to the FastAPI
+// backend under /api/*. State lives in `state`; every mutation goes
+// through the render* functions so the DOM never drifts from the data.
+
+const state = {
+  points: [],        // { id, easting, northing, kind, description }
+  observations: [],  // { id, obs_type, from_point, to_point, at_point, value, std_dev, std_dev_unit, note }
+  lastResult: null,
+  lastReport: "",
+};
+
+const $ = (id) => document.getElementById(id);
+
+// ---------------------------------------------------------------------
+// CSV import
+// ---------------------------------------------------------------------
+
+function readFileAsText(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsText(file);
+  });
+}
+
+async function importNetwork(pointsCsv, observationsCsv) {
+  const resp = await fetch("/api/network/import", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ points_csv: pointsCsv, observations_csv: observationsCsv }),
+  });
+  const body = await resp.json();
+  if (!resp.ok) {
+    const errors = (body.detail && body.detail.errors) || [String(body)];
+    showImportErrors(errors);
+    return false;
+  }
+  state.points = body.points.map((p) => ({ ...p }));
+  state.observations = body.observations.map((o) => ({ ...o }));
+  showImportErrors([]);
+  renderPointsTable();
+  renderObsTable();
+  renderPlot();
+  return true;
+}
+
+function showImportErrors(errors) {
+  $("importErrors").textContent = errors.length ? "Import failed:\n" + errors.map((e) => "  - " + e).join("\n") : "";
+}
+
+$("importBtn").addEventListener("click", async () => {
+  const pf = $("pointsFile").files[0];
+  const of = $("obsFile").files[0];
+  if (!pf || !of) {
+    showImportErrors(["Select both a points CSV and an observations CSV before importing."]);
+    return;
+  }
+  const [pointsCsv, obsCsv] = await Promise.all([readFileAsText(pf), readFileAsText(of)]);
+  await importNetwork(pointsCsv, obsCsv);
+});
+
+$("sampleBtn").addEventListener("click", async () => {
+  const resp = await fetch("/api/example");
+  if (!resp.ok) {
+    showImportErrors(["Could not load the bundled sample project."]);
+    return;
+  }
+  const { points_csv, observations_csv } = await resp.json();
+  await importNetwork(points_csv, observations_csv);
+});
+
+$("clearBtn").addEventListener("click", () => {
+  state.points = [];
+  state.observations = [];
+  state.lastResult = null;
+  state.lastReport = "";
+  showImportErrors([]);
+  $("runErrors").textContent = "";
+  $("resultsPanel").hidden = true;
+  renderPointsTable();
+  renderObsTable();
+  renderPlot();
+});
+
+// ---------------------------------------------------------------------
+// Editable points / observations tables
+// ---------------------------------------------------------------------
+
+function renderPointsTable() {
+  const tbody = $("pointsTable").querySelector("tbody");
+  tbody.innerHTML = "";
+  state.points.forEach((p, idx) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td><input value="${esc(p.id)}" data-f="id"/></td>
+      <td><input type="number" step="any" value="${p.easting}" data-f="easting"/></td>
+      <td><input type="number" step="any" value="${p.northing}" data-f="northing"/></td>
+      <td>
+        <select data-f="kind">
+          <option value="free" ${p.kind === "free" ? "selected" : ""}>free</option>
+          <option value="fixed" ${p.kind === "fixed" ? "selected" : ""}>fixed</option>
+        </select>
+      </td>
+      <td><input value="${esc(p.description || "")}" data-f="description"/></td>
+      <td><button class="row-delete" title="Delete point">&times;</button></td>
+    `;
+    tr.querySelectorAll("[data-f]").forEach((el) => {
+      el.addEventListener("change", (e) => {
+        const f = e.target.dataset.f;
+        p[f] = f === "easting" || f === "northing" ? parseFloat(e.target.value) : e.target.value;
+        renderPlot();
+      });
+    });
+    tr.querySelector(".row-delete").addEventListener("click", () => {
+      state.points.splice(idx, 1);
+      renderPointsTable();
+      renderPlot();
+    });
+    tbody.appendChild(tr);
+  });
+}
+
+function renderObsTable() {
+  const tbody = $("obsTable").querySelector("tbody");
+  tbody.innerHTML = "";
+  state.observations.forEach((o, idx) => {
+    const tr = document.createElement("tr");
+    const isAngle = o.obs_type === "angle";
+    tr.innerHTML = `
+      <td><input value="${esc(o.id)}" data-f="id"/></td>
+      <td>
+        <select data-f="obs_type">
+          <option value="distance" ${o.obs_type === "distance" ? "selected" : ""}>distance</option>
+          <option value="azimuth" ${o.obs_type === "azimuth" ? "selected" : ""}>azimuth</option>
+          <option value="angle" ${o.obs_type === "angle" ? "selected" : ""}>angle</option>
+        </select>
+      </td>
+      <td><input value="${esc(o.from_point)}" data-f="from_point" title="station (for angle)"/></td>
+      <td><input value="${esc(o.to_point)}" data-f="to_point" title="backsight (for angle)"/></td>
+      <td><input value="${esc(o.at_point || "")}" data-f="at_point" title="foresight (angle only)" ${isAngle ? "" : "disabled placeholder='n/a'"}/></td>
+      <td><input type="number" step="any" value="${o.value}" data-f="value"/></td>
+      <td><input type="number" step="any" value="${o.std_dev}" data-f="std_dev"/></td>
+      <td>
+        <select data-f="std_dev_unit" ${o.obs_type === "distance" ? "disabled" : ""}>
+          <option value="sec" ${o.std_dev_unit === "sec" ? "selected" : ""}>arcsec</option>
+          <option value="deg" ${o.std_dev_unit === "deg" ? "selected" : ""}>deg</option>
+        </select>
+      </td>
+      <td><input value="${esc(o.note || "")}" data-f="note"/></td>
+      <td><button class="row-delete" title="Delete observation">&times;</button></td>
+    `;
+    tr.querySelectorAll("[data-f]").forEach((el) => {
+      el.addEventListener("change", (e) => {
+        const f = e.target.dataset.f;
+        let v = e.target.value;
+        if (f === "value" || f === "std_dev") v = parseFloat(v);
+        o[f] = v;
+        if (f === "obs_type") renderObsTable(); // toggle at_point / unit enabling
+      });
+    });
+    tr.querySelector(".row-delete").addEventListener("click", () => {
+      state.observations.splice(idx, 1);
+      renderObsTable();
+    });
+    tbody.appendChild(tr);
+  });
+}
+
+function esc(s) {
+  return String(s).replace(/"/g, "&quot;");
+}
+
+$("addPointBtn").addEventListener("click", () => {
+  state.points.push({ id: `P${state.points.length + 1}`, easting: 0, northing: 0, kind: "free", description: "" });
+  renderPointsTable();
+});
+
+$("addObsBtn").addEventListener("click", () => {
+  state.observations.push({
+    id: `O${state.observations.length + 1}`, obs_type: "distance", from_point: "", to_point: "",
+    at_point: null, value: 0, std_dev: 0.01, std_dev_unit: "sec", note: "",
+  });
+  renderObsTable();
+});
+
+// ---------------------------------------------------------------------
+// Run adjustment
+// ---------------------------------------------------------------------
+
+$("runBtn").addEventListener("click", runAdjustment);
+
+async function runAdjustment() {
+  $("runErrors").textContent = "";
+  const payload = {
+    network: {
+      points: state.points.map((p) => ({
+        id: p.id, easting: Number(p.easting), northing: Number(p.northing),
+        kind: p.kind, description: p.description || "",
+      })),
+      observations: state.observations.map((o) => ({
+        id: o.id, obs_type: o.obs_type, from_point: o.from_point, to_point: o.to_point,
+        at_point: o.obs_type === "angle" ? o.at_point : null,
+        value: Number(o.value), std_dev: Number(o.std_dev),
+        std_dev_unit: o.obs_type === "distance" ? "sec" : o.std_dev_unit, note: o.note || "",
+      })),
+    },
+    options: {
+      coord_tol: Number($("optCoordTol").value),
+      max_iterations: parseInt($("optMaxIter").value, 10),
+      confidence_level: Number($("optConfidence").value),
+      standardized_residual_flag_threshold: Number($("optFlagThreshold").value),
+    },
+  };
+
+  let resp;
+  try {
+    resp = await fetch("/api/adjust", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    $("runErrors").textContent = "Request failed: " + err;
+    return;
+  }
+
+  const body = await resp.json();
+  if (!resp.ok) {
+    const errors = (body.detail && body.detail.errors) || [JSON.stringify(body.detail || body)];
+    $("runErrors").textContent = "Could not run adjustment:\n" + errors.map((e) => "  - " + e).join("\n");
+    return;
+  }
+
+  state.lastResult = body.result;
+  state.lastReport = body.report;
+  renderResults(body.result);
+  renderPlot();
+}
+
+function renderResults(result) {
+  $("resultsPanel").hidden = false;
+  const banner = $("statusBanner");
+  banner.className = "status-banner " + (result.is_valid ? "status-converged" : "status-invalid");
+  banner.textContent = `${result.status.toUpperCase().replace(/_/g, " ")} — ${result.message}`;
+
+  const stats = [];
+  if (result.redundancy) {
+    stats.push(["Observations", result.redundancy.n_observations]);
+    stats.push(["Unknowns", result.redundancy.n_unknowns]);
+    stats.push(["Degrees of freedom", result.redundancy.degrees_of_freedom]);
+  }
+  if (result.variance_factor && result.variance_factor.applicable) {
+    stats.push(["Est. variance factor (σ₀²)", result.variance_factor.sigma0_squared.toFixed(4)]);
+  }
+  if (result.chi_square_test && result.chi_square_test.applicable) {
+    stats.push(["Global χ² test", result.chi_square_test.passed ? "PASSED" : "FAILED"]);
+  }
+  $("statsSummary").innerHTML = stats
+    .map(([label, value]) => `<div class="stat-card"><div class="label">${label}</div><div class="value">${value}</div></div>`)
+    .join("");
+
+  renderResultsPointsTable(result);
+  renderResultsObsTable(result);
+}
+
+function renderResultsPointsTable(result) {
+  const table = $("resultsPointsTable");
+  const points = result.points || {};
+  const hasEllipse = Object.values(points).some((p) => p.error_ellipse);
+  table.querySelector("thead").innerHTML = `
+    <tr>
+      <th>ID</th><th>Kind</th><th>Easting</th><th>Northing</th>
+      <th>Corr. E</th><th>Corr. N</th><th>Std E</th><th>Std N</th>
+      ${hasEllipse ? "<th>Semi-major</th><th>Semi-minor</th><th>Ellipse az (deg)</th>" : ""}
+    </tr>`;
+  const tbody = table.querySelector("tbody");
+  tbody.innerHTML = "";
+  Object.keys(points).sort().forEach((pid) => {
+    const p = points[pid];
+    const el = p.error_ellipse;
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${pid}</td><td>${p.kind}</td>
+      <td>${fmt(p.easting, 4)}</td><td>${fmt(p.northing, 4)}</td>
+      <td>${fmt(p.correction_e, 4)}</td><td>${fmt(p.correction_n, 4)}</td>
+      <td>${fmt(p.std_dev_e, 4)}</td><td>${fmt(p.std_dev_n, 4)}</td>
+      ${hasEllipse ? `<td>${el ? fmt(el.semi_major, 4) : ""}</td><td>${el ? fmt(el.semi_minor, 4) : ""}</td><td>${el ? fmt(el.azimuth_of_major_axis_deg, 2) : ""}</td>` : ""}
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+function renderResultsObsTable(result) {
+  const table = $("resultsObsTable");
+  table.querySelector("thead").innerHTML = `
+    <tr><th>ID</th><th>Type</th><th>Observed</th><th>Computed</th><th>Residual</th><th>Std. resid.</th><th>Flag</th></tr>`;
+  const tbody = table.querySelector("tbody");
+  tbody.innerHTML = "";
+  (result.observations || []).forEach((o) => {
+    const sr = o.standardized_residual;
+    const tr = document.createElement("tr");
+    if (sr && sr.flagged) tr.className = "flagged";
+    tr.innerHTML = `
+      <td>${o.id}</td><td>${o.obs_type}</td>
+      <td>${fmt(o.observed_value, 5)}</td><td>${fmt(o.computed_value, 5)}</td><td>${fmt(o.residual, 5)}</td>
+      <td>${sr && sr.standardized_value != null ? fmt(sr.standardized_value, 2) : "n/a"}</td>
+      <td>${sr && sr.flagged ? '<span class="flag-pill">FLAGGED</span>' : ""}</td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+function fmt(x, digits) {
+  if (x === null || x === undefined) return "";
+  return Number(x).toFixed(digits);
+}
+
+// ---------------------------------------------------------------------
+// Export
+// ---------------------------------------------------------------------
+
+function downloadText(filename, text) {
+  const blob = new Blob([text], { type: "text/plain" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+$("exportCoordsBtn").addEventListener("click", () => {
+  if (!state.lastResult) return;
+  const points = state.lastResult.points || {};
+  const lines = ["id,easting,northing,kind,std_dev_e,std_dev_n"];
+  Object.keys(points).sort().forEach((pid) => {
+    const p = points[pid];
+    lines.push([pid, p.easting, p.northing, p.kind, p.std_dev_e ?? "", p.std_dev_n ?? ""].join(","));
+  });
+  downloadText("adjusted_coordinates.csv", lines.join("\n") + "\n");
+});
+
+$("exportReportBtn").addEventListener("click", () => {
+  if (!state.lastReport) return;
+  downloadText("adjustment_report.txt", state.lastReport);
+});
+
+// ---------------------------------------------------------------------
+// Network plot (plain SVG, no charting library)
+// ---------------------------------------------------------------------
+
+const plotView = { scale: 1, tx: 0, ty: 0 };
+
+function worldPoints() {
+  // Prefer adjusted coordinates when a result is available; otherwise fall
+  // back to the current (approximate / fixed) coordinates in state.points.
+  const byId = {};
+  state.points.forEach((p) => { byId[p.id] = { ...p }; });
+  if (state.lastResult && state.lastResult.points) {
+    Object.entries(state.lastResult.points).forEach(([pid, p]) => {
+      byId[pid] = { ...byId[pid], easting: p.easting, northing: p.northing, kind: p.kind, error_ellipse: p.error_ellipse };
+    });
+  }
+  return byId;
+}
+
+function renderPlot() {
+  const svg = $("networkPlot");
+  svg.innerHTML = "";
+  const pts = worldPoints();
+  const ids = Object.keys(pts);
+  if (ids.length === 0) {
+    renderLegend([]);
+    return;
+  }
+
+  const W = 800, H = 600, MARGIN = 50;
+  const es = ids.map((id) => pts[id].easting);
+  const ns = ids.map((id) => pts[id].northing);
+  const minE = Math.min(...es), maxE = Math.max(...es);
+  const minN = Math.min(...ns), maxN = Math.max(...ns);
+  const spanE = Math.max(maxE - minE, 1e-6);
+  const spanN = Math.max(maxN - minN, 1e-6);
+  const scale = Math.min((W - 2 * MARGIN) / spanE, (H - 2 * MARGIN) / spanN);
+
+  function toScreen(e, n) {
+    return [MARGIN + (e - minE) * scale, H - MARGIN - (n - minN) * scale]; // flip N so north is "up"
+  }
+
+  const svgns = "http://www.w3.org/2000/svg";
+  const world = document.createElementNS(svgns, "g");
+  world.setAttribute("id", "worldGroup");
+
+  // Observation lines (drawn first, under the points).
+  const obsGroup = document.createElementNS(svgns, "g");
+  obsGroup.setAttribute("stroke-width", "1");
+  state.observations.forEach((o) => {
+    const pairs = o.obs_type === "angle"
+      ? [[o.from_point, o.to_point], [o.from_point, o.at_point]]
+      : [[o.from_point, o.to_point]];
+    pairs.forEach(([a, b]) => {
+      if (!pts[a] || !pts[b]) return;
+      const [x1, y1] = toScreen(pts[a].easting, pts[a].northing);
+      const [x2, y2] = toScreen(pts[b].easting, pts[b].northing);
+      const line = document.createElementNS(svgns, "line");
+      line.setAttribute("x1", x1); line.setAttribute("y1", y1);
+      line.setAttribute("x2", x2); line.setAttribute("y2", y2);
+      line.setAttribute("stroke", OBS_COLORS[o.obs_type] || "#999");
+      line.setAttribute("stroke-width", "1.1");
+      line.setAttribute("opacity", "0.55");
+      obsGroup.appendChild(line);
+    });
+  });
+  world.appendChild(obsGroup);
+
+  // Points (drawn before ellipses, so a small ellipse near marker size is
+  // never fully hidden underneath an opaque point marker).
+  ids.forEach((id) => {
+    const p = pts[id];
+    const [x, y] = toScreen(p.easting, p.northing);
+    const g = document.createElementNS(svgns, "g");
+    if (p.kind === "fixed") {
+      const rect = document.createElementNS(svgns, "rect");
+      rect.setAttribute("x", x - 5); rect.setAttribute("y", y - 5);
+      rect.setAttribute("width", 10); rect.setAttribute("height", 10);
+      rect.setAttribute("fill", "#103049");
+      g.appendChild(rect);
+    } else {
+      const circle = document.createElementNS(svgns, "circle");
+      circle.setAttribute("cx", x); circle.setAttribute("cy", y); circle.setAttribute("r", 4);
+      circle.setAttribute("fill", "#1b8a8a");
+      g.appendChild(circle);
+    }
+    const label = document.createElementNS(svgns, "text");
+    label.setAttribute("x", x + 8); label.setAttribute("y", y - 8);
+    label.setAttribute("font-size", "12"); label.setAttribute("fill", "#1a2228");
+    label.textContent = id;
+    g.appendChild(label);
+    world.appendChild(g);
+  });
+
+  // Error ellipses (scaled by the exaggeration slider; always labelled).
+  // Drawn on top, unfilled, so they are visible even when comparable in
+  // size to the point marker itself.
+  const ellipseScale = Number($("ellipseScale").value);
+  ids.forEach((id) => {
+    const p = pts[id];
+    if (!p.error_ellipse) return;
+    const [cx, cy] = toScreen(p.easting, p.northing);
+    const el = p.error_ellipse;
+    const g = document.createElementNS(svgns, "g");
+    const rx = el.semi_major * scale * ellipseScale;
+    const ry = el.semi_minor * scale * ellipseScale;
+    const rot = el.azimuth_of_major_axis_deg - 90; // see app.js header comment on convention
+    g.setAttribute("transform", `translate(${cx},${cy}) rotate(${rot})`);
+    const ellipse = document.createElementNS(svgns, "ellipse");
+    ellipse.setAttribute("rx", Math.max(rx, 2));
+    ellipse.setAttribute("ry", Math.max(ry, 2));
+    ellipse.setAttribute("fill", "none");
+    ellipse.setAttribute("stroke", "#b3261e");
+    ellipse.setAttribute("stroke-width", "1.5");
+    g.appendChild(ellipse);
+    world.appendChild(g);
+  });
+
+  svg.appendChild(world);
+  applyViewTransform();
+  renderLegend(ids.some((id) => pts[id].error_ellipse) ? [`ellipses magnified ${ellipseScale}× relative to the network — not true scale`] : []);
+}
+
+const OBS_COLORS = { distance: "#1b8a8a", azimuth: "#b3261e", angle: "#8a6d1b" };
+
+function renderLegend(extraNotes) {
+  const items = [
+    ["Fixed point", "#103049", "square"],
+    ["Free point", "#1b8a8a", "circle"],
+    ["Distance obs.", OBS_COLORS.distance, "line"],
+    ["Azimuth obs.", OBS_COLORS.azimuth, "line"],
+    ["Angle obs.", OBS_COLORS.angle, "line"],
+    ["Error ellipse (exaggerated)", "#b3261e", "line"],
+  ];
+  $("plotLegend").innerHTML =
+    items.map(([label, color]) => `<span class="legend-item"><span class="legend-swatch" style="background:${color}"></span>${label}</span>`).join("") +
+    extraNotes.map((n) => `<span class="legend-item">⚠ ${n}</span>`).join("");
+}
+
+$("ellipseScale").addEventListener("input", () => {
+  $("ellipseScaleLabel").textContent = $("ellipseScale").value + "×";
+  renderPlot();
+});
+
+// -- pan & zoom ---------------------------------------------------------
+
+function applyViewTransform() {
+  const world = $("networkPlot").querySelector("#worldGroup");
+  if (world) world.setAttribute("transform", `translate(${plotView.tx},${plotView.ty}) scale(${plotView.scale})`);
+}
+
+$("resetViewBtn").addEventListener("click", () => {
+  plotView.scale = 1; plotView.tx = 0; plotView.ty = 0;
+  applyViewTransform();
+});
+
+(function setupPanZoom() {
+  const svg = $("networkPlot");
+  let dragging = false, lastX = 0, lastY = 0;
+
+  svg.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const rect = svg.getBoundingClientRect();
+    const mx = (e.clientX - rect.left) / rect.width * 800;
+    const my = (e.clientY - rect.top) / rect.height * 600;
+    const factor = e.deltaY < 0 ? 1.1 : 0.9;
+    const newScale = Math.min(Math.max(plotView.scale * factor, 0.2), 20);
+    // Keep the point under the cursor stationary while zooming.
+    plotView.tx = mx - (mx - plotView.tx) * (newScale / plotView.scale);
+    plotView.ty = my - (my - plotView.ty) * (newScale / plotView.scale);
+    plotView.scale = newScale;
+    applyViewTransform();
+  }, { passive: false });
+
+  svg.addEventListener("mousedown", (e) => {
+    dragging = true; lastX = e.clientX; lastY = e.clientY;
+    svg.classList.add("dragging");
+  });
+  window.addEventListener("mousemove", (e) => {
+    if (!dragging) return;
+    const rect = svg.getBoundingClientRect();
+    const dx = (e.clientX - lastX) / rect.width * 800;
+    const dy = (e.clientY - lastY) / rect.height * 600;
+    plotView.tx += dx; plotView.ty += dy;
+    lastX = e.clientX; lastY = e.clientY;
+    applyViewTransform();
+  });
+  window.addEventListener("mouseup", () => { dragging = false; svg.classList.remove("dragging"); });
+})();
+
+// Initial render.
+renderPointsTable();
+renderObsTable();
+renderPlot();
