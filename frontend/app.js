@@ -148,15 +148,18 @@ function renderObsTable() {
         </select>
       </td>
       <td><input value="${esc(o.note || "")}" data-f="note"/></td>
+      <td class="use-cell"><input type="checkbox" data-f="enabled" ${o.enabled === false ? "" : "checked"} title="Untick to exclude this observation from the adjustment without deleting it"/></td>
       <td><button class="row-delete" title="Delete observation">&times;</button></td>
     `;
+    if (o.enabled === false) tr.classList.add("obs-disabled");
     tr.querySelectorAll("[data-f]").forEach((el) => {
       el.addEventListener("change", (e) => {
         const f = e.target.dataset.f;
         let v = e.target.value;
         if (f === "value" || f === "std_dev") v = parseFloat(v);
+        if (f === "enabled") v = e.target.checked;
         o[f] = v;
-        if (f === "obs_type") renderObsTable(); // toggle at_point / unit enabling
+        if (f === "obs_type" || f === "enabled") renderObsTable(); // toggle at_point / unit enabling, disabled styling
       });
     });
     tr.querySelector(".row-delete").addEventListener("click", () => {
@@ -179,7 +182,7 @@ $("addPointBtn").addEventListener("click", () => {
 $("addObsBtn").addEventListener("click", () => {
   state.observations.push({
     id: `O${state.observations.length + 1}`, obs_type: "distance", from_point: "", to_point: "",
-    at_point: null, value: 0, std_dev: 0.01, std_dev_unit: "sec", note: "",
+    at_point: null, value: 0, std_dev: 0.01, std_dev_unit: "sec", note: "", enabled: true,
   });
   renderObsTable();
 });
@@ -203,6 +206,7 @@ async function runAdjustment() {
         at_point: o.obs_type === "angle" ? o.at_point : null,
         value: Number(o.value), std_dev: Number(o.std_dev),
         std_dev_unit: o.obs_type === "distance" ? "sec" : o.std_dev_unit, note: o.note || "",
+        enabled: o.enabled !== false,
       })),
     },
     options: {
@@ -300,6 +304,17 @@ function renderResultsObsTable(result) {
   (result.observations || []).forEach((o) => {
     const sr = o.standardized_residual;
     const tr = document.createElement("tr");
+    if (o.enabled === false) {
+      tr.className = "obs-disabled";
+      tr.innerHTML = `
+        <td>${o.id}</td><td>${o.obs_type}</td>
+        <td>${fmt(o.observed_value, 5)}</td><td>${fmt(o.computed_value, 5)}</td><td>${fmt(o.residual, 5)}</td>
+        <td>n/a</td>
+        <td><span class="flag-pill flag-pill-muted">EXCLUDED (not used)</span></td>
+      `;
+      tbody.appendChild(tr);
+      return;
+    }
     if (sr && sr.flagged) tr.className = "flagged";
     tr.innerHTML = `
       <td>${o.id}</td><td>${o.obs_type}</td>

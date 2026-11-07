@@ -46,11 +46,18 @@ def generate_report(network: Network, result: AdjustmentResult, title: str = "Su
     w(f"{'id':<15}{'type':<15}{'from':<8}{'to':<8}{'at':<8}{'value':>14}{'std dev':>12}  unit")
     for o in network.observations:
         unit = "m" if o.obs_type == ObservationType.DISTANCE else o.std_dev_unit.value
+        suffix = "  [DISABLED -- excluded from adjustment]" if not o.enabled else ""
         w(
             f"{o.id:<15}{_OBS_LABEL[o.obs_type]:<15}{o.from_point:<8}{o.to_point:<8}"
-            f"{(o.at_point or ''):<8}{o.value:>14.5f}{o.std_dev:>12.4f}  {unit}"
+            f"{(o.at_point or ''):<8}{o.value:>14.5f}{o.std_dev:>12.4f}  {unit}{suffix}"
         )
     w("")
+
+    n_disabled = sum(1 for o in network.observations if not o.enabled)
+    if n_disabled:
+        w(f"Note: {n_disabled} of {len(network.observations)} observations are disabled and were excluded "
+          "from the adjustment below (kept, not deleted).")
+        w("")
 
     if result.connectivity and not result.connectivity.is_connected:
         w("-- Connectivity --")
@@ -115,6 +122,12 @@ def generate_report(network: Network, result: AdjustmentResult, title: str = "Su
     w("-- Adjusted observations and residuals --")
     w(f"{'id':<15}{'type':<15}{'observed':>14}{'computed':>14}{'residual':>12}{'std.resid':>12}  flag")
     for obr in result.observations:
+        if not obr.enabled:
+            w(
+                f"{obr.id:<15}{_OBS_LABEL[obr.obs_type]:<15}{obr.observed_value:>14.5f}"
+                f"{obr.computed_value:>14.5f}{obr.residual:>12.5f}{'n/a':>12}  DISABLED (not used)"
+            )
+            continue
         sr = obr.standardized_residual
         std_val = _fmt(sr.standardized_value, 2) if sr else "n/a"
         flag = "FLAGGED" if (sr and sr.flagged) else ""

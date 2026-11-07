@@ -31,9 +31,10 @@
       <h2>1. Import a network</h2>
       <p class="hint">
         Points CSV columns: <code>id,easting,northing,kind,description</code> (kind = fixed/free).
-        Observations CSV columns: <code>id,obs_type,from_point,to_point,at_point,value,std_dev,std_dev_unit,note</code>
+        Observations CSV columns: <code>id,obs_type,from_point,to_point,at_point,value,std_dev,std_dev_unit,note,enabled</code>
         (obs_type = distance/azimuth/angle; distances are horizontal grid distances in your project's linear unit &mdash;
-        this tool does not reduce slope or ground distances for you).
+        this tool does not reduce slope or ground distances for you; <code>enabled</code> is optional, defaults to true
+        &mdash; set to false to temporarily exclude a row from the adjustment without deleting it).
       </p>
       <div class="file-row">
         <label class="file-label">Points CSV
@@ -67,7 +68,7 @@
           <thead>
             <tr>
               <th>ID</th><th>Type</th><th>From</th><th>To</th><th>At (foresight)</th>
-              <th>Value</th><th>Std dev</th><th>Unit</th><th>Note</th><th></th>
+              <th>Value</th><th>Std dev</th><th>Unit</th><th>Note</th><th title="Untick to exclude this observation from the adjustment without deleting it">Use</th><th></th>
             </tr>
           </thead>
           <tbody></tbody>

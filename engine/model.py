@@ -86,6 +86,8 @@ class Observation:
     at_point: Optional[str] = None       # Required for ANGLE only (foresight).
     std_dev_unit: AngleUnit = AngleUnit.SECONDS
     note: str = ""
+    enabled: bool = True                 # False excludes this observation from the adjustment
+                                          # without deleting it (data, weights, etc. are kept).
 
     def __post_init__(self) -> None:
         if self.std_dev <= 0:

@@ -93,6 +93,9 @@ class ObservationResult:
     observed_value: float      # degrees for angular types, project linear unit for distance
     computed_value: float
     residual: float            # observed - computed, same unit as observed_value
+    enabled: bool = True        # False: excluded from the adjustment (see Observation.enabled);
+                                 # computed/residual are still shown for reference, but this row
+                                 # contributed nothing to the solve, dof, WSS, or statistics below.
     standardized_residual: StandardizedResidual | None = None
 
 
@@ -142,6 +145,14 @@ class AdjustmentEngine:
         free_ids = self.network.free_point_ids()
         n_unknowns = 2 * len(free_ids)
 
+        # Observations with enabled=False are kept in self.network.observations
+        # (so they're still shown in results/report) but never participate in
+        # the solve, diagnostics, or statistics -- a temporary "unused" toggle,
+        # not a deletion. `active_network` is the view the adjustment actually
+        # runs against.
+        active_obs = [o for o in self.network.observations if o.enabled]
+        active_network = Network(points=self.network.points, observations=active_obs)
+
         if not free_ids:
             return AdjustmentResult(
                 status=AdjustmentStatus.NO_FREE_POINTS,
@@ -150,21 +161,22 @@ class AdjustmentEngine:
                 iterations=0,
             )
 
-        redundancy = check_redundancy(self.network, n_unknowns)
+        redundancy = check_redundancy(active_network, n_unknowns)
         if not redundancy.sufficient:
             return AdjustmentResult(
                 status=AdjustmentStatus.INSUFFICIENT_OBSERVATIONS,
                 message=(
-                    f"Insufficient observations: {redundancy.n_observations} observations for "
+                    f"Insufficient observations: {redundancy.n_observations} enabled observations for "
                     f"{redundancy.n_unknowns} unknowns (degrees of freedom = "
-                    f"{redundancy.degrees_of_freedom}). Add observations or fix more points."
+                    f"{redundancy.degrees_of_freedom}). Add observations, fix more points, or "
+                    "re-enable a disabled observation."
                 ),
                 is_valid=False,
                 iterations=0,
                 redundancy=redundancy,
             )
 
-        connectivity = check_connectivity(self.network)
+        connectivity = check_connectivity(active_network)
         if not connectivity.is_connected:
             return AdjustmentResult(
                 status=AdjustmentStatus.DISCONNECTED_NETWORK,
@@ -189,7 +201,7 @@ class AdjustmentEngine:
         iteration = 0
 
         for iteration in range(1, self.max_iterations + 1):
-            jacobian, misclosure, weights = self._build_system(coords, index_of, n_unknowns)
+            jacobian, misclosure, weights = self._build_system(active_obs, coords, index_of, n_unknowns)
             sqrt_w = np.sqrt(weights)
             jacobian_w = jacobian * sqrt_w[:, None]
             misclosure_w = misclosure * sqrt_w
@@ -224,7 +236,7 @@ class AdjustmentEngine:
             )
 
         # Final system at the converged coordinates, used for rank check and statistics.
-        jacobian, misclosure, weights = self._build_system(coords, index_of, n_unknowns)
+        jacobian, misclosure, weights = self._build_system(active_obs, coords, index_of, n_unknowns)
         sqrt_w = np.sqrt(weights)
         jacobian_w = jacobian * sqrt_w[:, None]
         misclosure_w = misclosure * sqrt_w
@@ -274,15 +286,16 @@ class AdjustmentEngine:
         qvv_diag = qll_diag - np.einsum("ij,ij->i", a_qxx, jacobian)
         qvv_diag = np.clip(qvv_diag, 0.0, None)
 
-        obs_ids = [o.id for o in self.network.observations]
+        obs_ids = [o.id for o in active_obs]
         std_residuals = standardized_residuals(
             obs_ids, residuals_unweighted, qvv_diag,
             var_factor.sigma0_squared, self.flag_threshold,
         )
         std_residual_by_id = {sr.observation_id: sr for sr in std_residuals}
+        residual_by_id = {oid: r for oid, r in zip(obs_ids, residuals_unweighted)}
 
         points_out = self._build_point_results(coords, index_of, qxx, var_factor)
-        observations_out = self._build_observation_results(coords, residuals_unweighted, std_residual_by_id)
+        observations_out = self._build_observation_results(coords, residual_by_id, std_residual_by_id)
 
         return AdjustmentResult(
             status=AdjustmentStatus.CONVERGED,
@@ -302,8 +315,7 @@ class AdjustmentEngine:
 
     # -- internals ------------------------------------------------------
 
-    def _build_system(self, coords, index_of, n_unknowns):
-        observations = self.network.observations
+    def _build_system(self, observations, coords, index_of, n_unknowns):
         n_obs = len(observations)
         jacobian = np.zeros((n_obs, n_unknowns))
         misclosure = np.zeros(n_obs)
@@ -387,14 +399,24 @@ class AdjustmentEngine:
             )
         return out
 
-    def _build_observation_results(self, coords, residuals, std_residual_by_id) -> list[ObservationResult]:
+    def _build_observation_results(self, coords, residual_by_id, std_residual_by_id) -> list[ObservationResult]:
+        """Builds one result row per observation in the network, INCLUDING
+        disabled ones. Enabled rows get their residual from the solved
+        system (`residual_by_id`, keyed by id, in radians for angular
+        types); disabled rows had no row in that system, so their
+        computed/residual are derived fresh from the final coordinates,
+        purely for reference -- they never fed the solve, dof, WSS, or
+        standardized residuals (std_residual_by_id has no entry for them)."""
         out: list[ObservationResult] = []
-        for row, obs in enumerate(self.network.observations):
+        for obs in self.network.observations:
             if obs.obs_type == ObservationType.DISTANCE:
                 e1, n1 = coords[obs.from_point]
                 e2, n2 = coords[obs.to_point]
                 computed = geometry.distance(e1, n1, e2, n2).value
-                residual_reported = residuals[row]
+                if obs.id in residual_by_id:
+                    residual_reported = residual_by_id[obs.id]
+                else:
+                    residual_reported = obs.value - computed
             else:
                 if obs.obs_type == ObservationType.AZIMUTH:
                     e1, n1 = coords[obs.from_point]
@@ -406,7 +428,11 @@ class AdjustmentEngine:
                     e_fs, n_fs = coords[obs.at_point]
                     computed_rad = geometry.horizontal_angle(e_st, n_st, e_bs, n_bs, e_fs, n_fs).value
                 computed = float(np.degrees(computed_rad))
-                residual_reported = float(np.degrees(residuals[row]))
+                if obs.id in residual_by_id:
+                    residual_reported = float(np.degrees(residual_by_id[obs.id]))
+                else:
+                    obs_rad = np.deg2rad(obs.value)
+                    residual_reported = float(np.degrees(geometry.wrap_pm_pi(obs_rad - computed_rad)))
 
             out.append(
                 ObservationResult(
@@ -415,6 +441,7 @@ class AdjustmentEngine:
                     observed_value=obs.value,
                     computed_value=computed,
                     residual=residual_reported,
+                    enabled=obs.enabled,
                     standardized_residual=std_residual_by_id.get(obs.id),
                 )
             )

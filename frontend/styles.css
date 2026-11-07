@@ -126,6 +126,15 @@ tr.flagged { background: var(--flag-bg); }
   padding: 1px 6px;
   border-radius: 10px;
 }
+.flag-pill-muted {
+  background: var(--muted);
+}
+
+tr.obs-disabled, tr.obs-disabled input, tr.obs-disabled select {
+  opacity: 0.55;
+  font-style: italic;
+}
+.use-cell { text-align: center; }
 
 .disclaimer { font-size: 0.8rem; color: var(--muted); background: var(--warn-bg); padding: 10px 12px; border-radius: 6px; }
 

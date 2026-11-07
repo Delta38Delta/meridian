@@ -66,7 +66,7 @@ def _network_from_schema(net_in: NetworkIn) -> Network:
             from_point=o.from_point, to_point=o.to_point, at_point=o.at_point,
             value=o.value, std_dev=o.std_dev,
             std_dev_unit=AngleUnit.SECONDS if o.std_dev_unit == "sec" else AngleUnit.DEGREES,
-            note=o.note,
+            note=o.note, enabled=o.enabled,
         )
         for o in net_in.observations
     ]

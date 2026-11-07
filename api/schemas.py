@@ -33,6 +33,7 @@ class ObservationIn(BaseModel):
     std_dev: float
     std_dev_unit: Literal["sec", "deg"] = "sec"
     note: str = ""
+    enabled: bool = True
 
 
 class AdjustOptions(BaseModel):

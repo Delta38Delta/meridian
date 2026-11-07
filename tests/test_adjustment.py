@@ -322,3 +322,88 @@ def test_no_free_points():
     net.add_point(Point("B", 100.0, 0.0, PointKind.FIXED))
     result = AdjustmentEngine(net).run()
     assert result.status == AdjustmentStatus.NO_FREE_POINTS
+
+
+# ---------------------------------------------------------------------------
+# 10. Disabled ("unused") observations: excluded from the solve, never deleted
+# ---------------------------------------------------------------------------
+
+def test_disabled_observation_excluded_from_solve_but_still_reported():
+    # Same redundant network as test_redundant_network_variance_factor_is_reasonable,
+    # plus one extra, grossly wrong observation that is disabled. If the engine
+    # mistakenly included it, dof/WSS would change and the fit would be far worse.
+    net = Network()
+    net.add_point(Point("A", 0.0, 0.0, PointKind.FIXED))
+    net.add_point(Point("B", 100.0, 0.0, PointKind.FIXED))
+    net.add_point(Point("P", 41.0, 29.0, PointKind.FREE))  # true (40, 30)
+
+    sigma_d = 0.01
+    sigma_a = 2.0
+
+    true_d_ap = math.hypot(40.0, 30.0)
+    true_d_bp = math.hypot(60.0, 30.0)
+    true_az_ap = true_azimuth_deg(0, 0, 40.0, 30.0)
+    true_az_bp = true_azimuth_deg(100.0, 0.0, 40.0, 30.0)
+
+    net.add_observation(dist_obs("d_AP", "A", "P", true_d_ap + sigma_d, sigma_d))
+    net.add_observation(dist_obs("d_BP", "B", "P", true_d_bp - sigma_d, sigma_d))
+    net.add_observation(az_obs("az_AP", "A", "P", true_az_ap + sigma_a / 3600.0, sigma_a))
+    net.add_observation(az_obs("az_BP", "B", "P", true_az_bp - sigma_a / 3600.0, sigma_a))
+    # A 5-meter blunder, but disabled -- must not affect the solve at all.
+    net.add_observation(Observation(
+        id="d_AP_bad", obs_type=ObservationType.DISTANCE, from_point="A", to_point="P",
+        value=true_d_ap + 5.0, std_dev=sigma_d, enabled=False,
+    ))
+
+    result = AdjustmentEngine(net).run()
+
+    assert result.status == AdjustmentStatus.CONVERGED
+    # dof/WSS must match the 4-observation network exactly -- the disabled
+    # 5th observation contributed nothing to redundancy or the fit.
+    assert result.redundancy.n_observations == 4
+    assert result.redundancy.degrees_of_freedom == 2
+    assert 0.01 < result.variance_factor.sigma0_squared < 10.0
+
+    by_id = {o.id: o for o in result.observations}
+    assert set(by_id) == {"d_AP", "d_BP", "az_AP", "az_BP", "d_AP_bad"}
+    bad = by_id["d_AP_bad"]
+    assert bad.enabled is False
+    assert bad.standardized_residual is None  # never entered the statistics
+    # Still computed for reference from the final adjusted coordinates.
+    assert bad.residual == pytest.approx(bad.observed_value - bad.computed_value, abs=1e-9)
+
+
+def test_disabling_the_only_connecting_observation_disconnects_the_point():
+    # P2 is tied to the rest of the network only through d_P1P2. Disabling it
+    # should behave exactly like deleting it (DISCONNECTED_NETWORK) without
+    # actually removing the row; re-enabling it should restore a normal solve.
+    net = Network()
+    net.add_point(Point("A", 0.0, 0.0, PointKind.FIXED))
+    net.add_point(Point("B", 100.0, 0.0, PointKind.FIXED))
+    net.add_point(Point("P1", 40.0, 30.0, PointKind.FREE))
+    net.add_point(Point("P2", 60.0, 30.0, PointKind.FREE))
+
+    net.add_observation(dist_obs("d_AP1", "A", "P1", math.hypot(40, 30)))
+    net.add_observation(az_obs("az_AP1", "A", "P1", true_azimuth_deg(0, 0, 40, 30)))
+    net.add_observation(dist_obs("d_BP1", "B", "P1", math.hypot(60, 30)))
+    net.add_observation(az_obs("az_BP1", "B", "P1", true_azimuth_deg(100, 0, 40, 30)))
+    link = dist_obs("d_P1P2", "P1", "P2", math.hypot(20, 0))
+    net.add_observation(link)
+    net.add_observation(az_obs("az_P1P2", "P1", "P2", true_azimuth_deg(40, 30, 60, 30)))
+
+    assert AdjustmentEngine(net).run().status == AdjustmentStatus.CONVERGED
+
+    link.enabled = False
+    for o in net.observations:
+        if o.id == "az_P1P2":
+            o.enabled = False
+    disconnected = AdjustmentEngine(net).run()
+    assert disconnected.status == AdjustmentStatus.DISCONNECTED_NETWORK
+    assert "P2" in disconnected.connectivity.unreachable_free_points
+
+    link.enabled = True
+    for o in net.observations:
+        if o.id == "az_P1P2":
+            o.enabled = True
+    restored = AdjustmentEngine(net).run()
+    assert restored.status == AdjustmentStatus.CONVERGED

@@ -76,8 +76,8 @@ for reference.
 
 ```
 $ python -m pytest -q
-............................                                             [100%]
-28 passed in 0.49s
+.................................                                        [100%]
+33 passed in 0.5s
 ```
 
 What the 28 tests actually check (not just "it runs"):
@@ -102,6 +102,13 @@ What the 28 tests actually check (not just "it runs"):
   flagged, that nothing is silently dropped from the observation list, and
   that the *other*, correct observations are not flagged just because a
   neighbor is bad.
+* **Disabled ("unused") observations** (`test_disabled_observation_excluded_from_solve_but_still_reported`,
+  `test_disabling_the_only_connecting_observation_disconnects_the_point`):
+  a disabled observation is excluded from dof/WSS/the solve exactly as if
+  deleted, is still shown in results (computed value, reference residual,
+  marked `EXCLUDED`), and disabling the sole observation connecting a point
+  correctly produces `DISCONNECTED_NETWORK` rather than silently solving
+  around it.
 * **Insufficient constraints**, three distinct failure modes, each
   asserted to be *reported*, not crashed past or silently "solved":
   too few observations for the unknown count; a free point with no
@@ -133,6 +140,11 @@ has been performed; none is claimed.
   auto-corrects a bad row), editable points/observations tables, manual
   row add/delete, in all cases backed by the same server-side validation
   used for CSV import.
+* Fix/unfix for points (the `kind` = fixed/free dropdown) and a parallel
+  enable/disable ("Use" checkbox) for observations: an unticked row is
+  kept exactly as entered and shown in every output, but excluded from
+  the adjustment — equivalent to Star*Net's freeze/unfreeze, without
+  deleting or losing the row.
 * Nonlinear nonlinear weighted least-squares engine: analytic Jacobian,
   SVD-based (not normal-equation-based) linear solve, documented
   convergence criterion, angular wraparound handling.

@@ -68,3 +68,32 @@ def test_angle_without_at_point_rejected():
           "g1,angle,A,B,,90,2,sec,\n"
     with pytest.raises(NetworkValidationError):
         parse_observations_csv(bad)
+
+
+def test_enabled_column_defaults_true_when_absent():
+    # OBS_CSV above has no "enabled" column at all.
+    obs, _ = parse_observations_csv(OBS_CSV)
+    assert all(o.enabled for o in obs)
+
+
+def test_enabled_column_parses_true_false_and_blank():
+    csv_text = (
+        "id,obs_type,from_point,to_point,at_point,value,std_dev,std_dev_unit,note,enabled\n"
+        "d1,distance,A,P,,50.0,0.01,,,true\n"
+        "d2,distance,A,P,,50.0,0.01,,,false\n"
+        "d3,distance,A,P,,50.0,0.01,,,\n"
+    )
+    obs, _ = parse_observations_csv(csv_text)
+    by_id = {o.id: o for o in obs}
+    assert by_id["d1"].enabled is True
+    assert by_id["d2"].enabled is False
+    assert by_id["d3"].enabled is True  # blank -> default used
+
+
+def test_enabled_column_rejects_invalid_value():
+    bad = (
+        "id,obs_type,from_point,to_point,at_point,value,std_dev,std_dev_unit,note,enabled\n"
+        "d1,distance,A,P,,50.0,0.01,,,maybe\n"
+    )
+    with pytest.raises(NetworkValidationError):
+        parse_observations_csv(bad)

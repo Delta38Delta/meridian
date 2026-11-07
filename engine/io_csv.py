@@ -13,11 +13,16 @@ points.csv columns: id, easting, northing, kind, description
   - kind: "fixed" or "free" (case-insensitive)
 
 observations.csv columns:
-  id, obs_type, from_point, to_point, at_point, value, std_dev, std_dev_unit, note
+  id, obs_type, from_point, to_point, at_point, value, std_dev, std_dev_unit, note, enabled
   - obs_type: "distance" | "azimuth" | "angle" (case-insensitive)
   - at_point: required for "angle" rows (the foresight point), blank otherwise
   - std_dev_unit: "sec" or "deg"; ignored for distance rows (always the
     project's linear unit)
+  - enabled: optional; "true"/"false" (also accepts "1"/"0", "yes"/"no",
+    case-insensitive). Defaults to true (used) when the column is absent
+    or blank. A row with enabled=false is kept exactly as given and shown
+    in all outputs, but excluded from the adjustment -- the equivalent of
+    a temporary "unused" toggle rather than deleting the row.
 """
 
 from __future__ import annotations
@@ -30,8 +35,11 @@ from .model import AngleUnit, Network, Observation, ObservationType, Point, Poin
 
 POINTS_FIELDS = ["id", "easting", "northing", "kind", "description"]
 OBSERVATIONS_FIELDS = [
-    "id", "obs_type", "from_point", "to_point", "at_point", "value", "std_dev", "std_dev_unit", "note",
+    "id", "obs_type", "from_point", "to_point", "at_point", "value", "std_dev", "std_dev_unit", "note", "enabled",
 ]
+
+_TRUE_VALUES = {"true", "1", "yes", "y"}
+_FALSE_VALUES = {"false", "0", "no", "n"}
 
 
 class NetworkValidationError(ValueError):
@@ -149,12 +157,23 @@ def parse_observations_csv(text: str) -> tuple[list[Observation], list[str]]:
             continue
         std_dev_unit = AngleUnit.SECONDS if unit_raw == "sec" else AngleUnit.DEGREES
 
+        enabled_raw = _get(row, "enabled").lower()
+        if not enabled_raw or enabled_raw in _TRUE_VALUES:
+            enabled = True
+        elif enabled_raw in _FALSE_VALUES:
+            enabled = False
+        else:
+            errors.append(
+                f"observations.csv line {line_no} ({oid}): enabled must be true/false, got '{enabled_raw}'"
+            )
+            continue
+
         try:
             observations.append(
                 Observation(
                     id=oid, obs_type=obs_type, from_point=from_point, to_point=to_point,
                     at_point=at_point, value=value, std_dev=std_dev, std_dev_unit=std_dev_unit,
-                    note=_get(row, "note"),
+                    note=_get(row, "note"), enabled=enabled,
                 )
             )
         except ValueError as exc:
