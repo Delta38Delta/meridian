@@ -1,0 +1,105 @@
+================================
+Survey Network Adjustment Report
+================================
+
+Status: converged
+Message: Converged in 5 iteration(s).
+
+-- Input points --
+id             kind           easting      northing  description
+1              free        10331.0132    10118.2567  traverse point (approx start)
+2              free        10384.8053    10636.5427  traverse point (approx start)
+3              free         9937.8492    10655.6872  traverse point (approx start)
+4              free         9839.0132    11270.7532  traverse point (approx start)
+5              free         9466.9999    11064.0850  traverse point (approx start)
+P1             fixed       10000.0000    10000.0000  control monument
+P2             fixed        9359.9200     9959.1570  control monument
+
+-- Input observations --
+id             type           from    to      at               value     std dev  unit
+ang_L16        Angle          P1      P2      1            163.99167      3.0000  sec
+ang_L17        Angle          1       P1      2            115.58528      3.0000  sec
+ang_L18        Angle          2       1       4            133.36000      3.0000  sec
+ang_L19        Angle          4       2       5            101.66111      3.0000  sec
+ang_L20        Angle          5       4       P2           124.58889      3.0000  sec
+ang_L21        Angle          P2      5       P1            80.81444      3.0000  sec
+ang_L24        Angle          3       2       P1            82.13278      3.0000  sec
+ang_L25        Angle          2       1       3             86.52722      3.0000  sec
+ang_L26        Angle          3       5       P1           223.64750      3.0000  sec
+ang_L27        Angle          5       4       3             69.99139      3.0000  sec
+ang_L28        Angle          P1      3       1             75.75500      3.0000  sec
+dist_L16       Distance       P1      1                    351.50300      0.0031  m
+dist_L17       Distance       1       2                    521.07000      0.0032  m
+dist_L18       Distance       2       4                    836.72700      0.0034  m
+dist_L19       Distance       4       5                    425.56500      0.0031  m
+dist_L20       Distance       5       P2                  1110.11400      0.0037  m
+dist_L24       Distance       3       P1                   658.62900      0.0033  m
+dist_L25       Distance       2       3                    447.36600      0.0031  m
+dist_L26       Distance       3       P1                   623.29900      0.0032  m
+dist_L27       Distance       5       3                    623.29900      0.0032  m
+dist_L28       Distance       P1      1                    351.50300      0.0031  m
+
+-- Redundancy --
+Observations: 21
+Unknowns:     10
+Degrees of freedom (redundancy): 11
+
+-- Convergence history --
+  iteration 1: max|correction| = 14.21916014
+  iteration 2: max|correction| = 0.07036667
+  iteration 3: max|correction| = 0.00101957
+  iteration 4: max|correction| = 0.00001116
+  iteration 5: max|correction| = 0.00000012
+
+-- Adjusted coordinates --
+id                    easting      northing      corr E      corr N     std E     std N
+1                  10332.5770    10112.5098      1.5639     -5.7469    5.6877    8.5451
+2                  10391.1168    10625.7360      6.3114    -10.8067   13.9644   11.1921
+3                   9943.9706    10641.4483      6.1214    -14.2389   14.3736    5.2337
+4                   9851.9514    11263.6043     12.9382     -7.1488   22.4781    8.8839
+5                   9478.3547    11060.2338     11.3547     -3.8512   18.9077    7.8862
+P1                 10000.0000    10000.0000       fixed                                
+P2                  9359.9200     9959.1570       fixed                                
+
+-- Error ellipses (confidence level shown per point) --
+  1: semi-major=24.7393, semi-minor=15.0726, azimuth of major axis=163.66 deg, confidence=95%
+  2: semi-major=46.3188, semi-minor=20.1337, azimuth of major axis=125.69 deg, confidence=95%
+  3: semi-major=40.5894, semi-minor=14.7021, azimuth of major axis=87.85 deg, confidence=95%
+  4: semi-major=63.5182, semi-minor=24.8650, azimuth of major axis=93.15 deg, confidence=95%
+  5: semi-major=53.9795, semi-minor=20.7097, azimuth of major axis=80.59 deg, confidence=95%
+
+-- Adjusted observations and residuals --
+id             type                 observed      computed    residual   std.resid  flag
+ang_L16        Angle               163.99167     164.96053    -0.96886       -0.62  
+ang_L17        Angle               115.58528     115.19768     0.38760        0.23  
+ang_L18        Angle               133.36000     133.28630     0.07370        0.04  
+ang_L19        Angle               101.66111     101.64450     0.01661        0.01  
+ang_L20        Angle               124.58889     124.70132    -0.11243       -0.06  
+ang_L21        Angle                80.81444      80.20967     0.60477        0.32  
+ang_L24        Angle                82.13278      82.99549    -0.86271       -0.47  
+ang_L25        Angle                86.52722      85.50533     1.02189        0.57  
+ang_L26        Angle               223.64750     223.03905     0.60845        0.40  
+ang_L27        Angle                69.99139      70.53097    -0.53958       -0.31  
+ang_L28        Angle                75.75500      76.30150    -0.54650       -0.30  
+dist_L16       Distance            351.50300     351.09249     0.41051        0.07  
+dist_L17       Distance            521.07000     516.55403     4.51597        1.12  
+dist_L18       Distance            836.72700     835.20974     1.51726        0.37  
+dist_L19       Distance            425.56500     425.36350     0.20150        0.09  
+dist_L20       Distance           1110.11400    1107.42802     2.68598        0.77  
+dist_L24       Distance            658.62900     643.89070    14.73830        2.25  
+dist_L25       Distance            447.36600     447.42216    -0.05616       -0.01  
+dist_L26       Distance            623.29900     643.89070   -20.59170       -3.32  FLAGGED
+dist_L27       Distance            623.29900     626.24232    -2.94332       -0.64  
+dist_L28       Distance            351.50300     351.09249     0.41051        0.07  
+
+-- Variance factor --
+Weighted sum of squared residuals: 71036956.162843
+Degrees of freedom: 11
+Estimated variance factor (sigma0^2): 6457905.105713
+
+-- Global chi-square consistency test --
+Statistic (WSS): 71036956.162843, dof=11, alpha=0.05
+Acceptance interval: [3.8157, 21.9200]
+Result: FAILED -- residuals inconsistent with stated observation precisions (check for blunders or misestimated std devs)
+
+NOTE: standardized-residual flags and the global chi-square test are statistical indicators under the stated observation precisions. They require professional judgement to interpret, do not by themselves prove any single observation is wrong, and this adjustment does not independently verify the accuracy of the supplied fixed control coordinates.

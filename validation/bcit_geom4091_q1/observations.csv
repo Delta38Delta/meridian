@@ -1,0 +1,22 @@
+id,obs_type,from_point,to_point,at_point,value,std_dev,std_dev_unit,note,enabled
+ang_L16,angle,P1,P2,1,163.991667,3.00,sec,Star*Net line L16 (At P1 From P2 To 1),true
+ang_L17,angle,1,P1,2,115.585278,3.00,sec,Star*Net line L17 (At 1 From P1 To 2),true
+ang_L18,angle,2,1,4,133.360000,3.00,sec,Star*Net line L18 (At 2 From 1 To 4),true
+ang_L19,angle,4,2,5,101.661111,3.00,sec,Star*Net line L19 (At 4 From 2 To 5),true
+ang_L20,angle,5,4,P2,124.588889,3.00,sec,Star*Net line L20 (At 5 From 4 To P2),true
+ang_L21,angle,P2,5,P1,80.814444,3.00,sec,Star*Net line L21 (At P2 From 5 To P1),true
+ang_L24,angle,3,2,P1,82.132778,3.00,sec,Star*Net line L24 (At 3 From 2 To P1),true
+ang_L25,angle,2,1,3,86.527222,3.00,sec,Star*Net line L25 (At 2 From 1 To 3),true
+ang_L26,angle,3,5,P1,223.647500,3.00,sec,Star*Net line L26 (At 3 From 5 To P1),true
+ang_L27,angle,5,4,3,69.991389,3.00,sec,Star*Net line L27 (At 5 From 4 To 3),true
+ang_L28,angle,P1,3,1,75.755000,3.00,sec,Star*Net line L28 (At P1 From 3 To 1),true
+dist_L16,distance,P1,1,,351.5030,0.0031,,Star*Net line L16,true
+dist_L17,distance,1,2,,521.0700,0.0032,,Star*Net line L17,true
+dist_L18,distance,2,4,,836.7270,0.0034,,Star*Net line L18,true
+dist_L19,distance,4,5,,425.5650,0.0031,,Star*Net line L19,true
+dist_L20,distance,5,P2,,1110.1140,0.0037,,Star*Net line L20,true
+dist_L24,distance,3,P1,,658.6290,0.0033,,Star*Net line L24,true
+dist_L25,distance,2,3,,447.3660,0.0031,,Star*Net line L25,true
+dist_L26,distance,3,P1,,623.2990,0.0032,,Star*Net line L26,true
+dist_L27,distance,5,3,,623.2990,0.0032,,Star*Net line L27,true
+dist_L28,distance,P1,1,,351.5030,0.0031,,Star*Net line L28,true
