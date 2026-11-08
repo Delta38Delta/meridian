@@ -27,7 +27,8 @@ from typing import Optional
 
 
 class PointKind(str, Enum):
-    FIXED = "fixed"      # Treated as error-free control (no uncertainty modeled, v1).
+    FIXED = "fixed"      # Control. Error-free by default; see Point.std_dev for the
+                         # optional constrained-adjustment case (non-zero control uncertainty).
     FREE = "free"        # Unknown point; coordinates are adjusted.
 
 
@@ -38,10 +39,29 @@ class Point:
     northing: float
     kind: PointKind = PointKind.FREE
     description: str = ""
+    std_dev: Optional[float] = None
+    # Only meaningful when kind == FIXED. None (the default): this control point
+    # is held exactly at its given coordinates, as in v1's original "hard fixed"
+    # behavior -- no uncertainty modeled, contributes no unknowns.
+    # A positive value: "constrained" adjustment for this point -- its coordinates
+    # become adjustable (like a free point), with a prior pulling them back toward
+    # the given value, weighted by 1/std_dev^2. This is the standard way a
+    # least-squares adjustment models control that is itself not perfectly known
+    # (see docs/ENGINE.md section 6b). Equivalent in spirit to Star*Net's internal
+    # fixed_linear_std_err, except here it is a per-point, user-supplied value
+    # rather than one tiny global default.
 
     def __post_init__(self) -> None:
         if not self.id:
             raise ValueError("Point id must be a non-empty string")
+        if self.std_dev is not None:
+            if self.kind != PointKind.FIXED:
+                raise ValueError(
+                    f"Point {self.id}: std_dev is only meaningful for fixed (control) points; "
+                    "a free point's uncertainty is already unconstrained, not a prior to give a std_dev to"
+                )
+            if self.std_dev <= 0:
+                raise ValueError(f"Point {self.id}: std_dev must be > 0 (got {self.std_dev})")
 
 
 class ObservationType(str, Enum):
@@ -135,3 +155,15 @@ class Network:
 
     def fixed_point_ids(self) -> list[str]:
         return sorted(pid for pid, p in self.points.items() if p.kind == PointKind.FIXED)
+
+    def constrained_fixed_point_ids(self) -> list[str]:
+        """Fixed points with a std_dev set: control that is adjustable, with a
+        weighted prior toward its given coordinates, rather than held exactly."""
+        return sorted(
+            pid for pid, p in self.points.items() if p.kind == PointKind.FIXED and p.std_dev is not None
+        )
+
+    def unknown_point_ids(self) -> list[str]:
+        """Every point that gets unknown coordinate columns in the solve:
+        free points, plus constrained-fixed points."""
+        return sorted(self.free_point_ids() + self.constrained_fixed_point_ids())

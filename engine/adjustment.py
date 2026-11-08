@@ -2,28 +2,37 @@
 
 Method summary (full derivation in docs/ENGINE.md):
 
-1. Unknowns x are (E, N) corrections for each FREE point, in the order
-   given by `Network.free_point_ids()` (sorted point id). FIXED points
-   contribute no unknowns and are held exactly at their given
-   coordinates (v1 does not model control uncertainty -- see module
-   docstring in stats.py and docs/ENGINE.md section 6).
-2. Each observation contributes one row: misclosure b_i = observed_i -
+1. Unknowns x are (E, N) corrections for each point in
+   `Network.unknown_point_ids()` (sorted point id): every FREE point, plus
+   every FIXED point that has a `std_dev` set (a "constrained" control
+   point -- see `Point.std_dev`). A FIXED point with no std_dev
+   contributes no unknowns and is held exactly at its given coordinates,
+   as in the original v1 behavior.
+2. A constrained-fixed point additionally contributes two pseudo-
+   observation rows (one per coordinate): "this point's E/N equals its
+   given value", weighted by 1/std_dev^2, assembled directly in
+   `_build_system` rather than via `geometry.py` (a self-referencing
+   distance/azimuth would divide by zero). These rows behave exactly
+   like real observations for every statistic downstream (WSS, variance
+   factor, chi-square) -- which is the point: control uncertainty now
+   genuinely feeds the error budget instead of being assumed away.
+4. Each observation contributes one row: misclosure b_i = observed_i -
    computed_i(current coordinates), with angular misclosures wrapped to
    (-pi, pi] before anything else happens to them. The row of the
    Jacobian A holds analytic partials of computed_i w.r.t. the unknowns
    it depends on (zero elsewhere).
-3. Observations are weighted by 1/std_dev^2 (independent errors; no
+5. Observations are weighted by 1/std_dev^2 (independent errors; no
    cross-observation covariance in v1). Rather than forming the normal
    matrix A^T W A and inverting it (which squares the condition number
    and is numerically fragile), we scale rows by sqrt(weight) and solve
    the linear least-squares problem for dx via SVD (numpy.linalg.lstsq),
    which is rank-revealing and numerically stable.
-4. Iterate: coordinates += dx, rebuild A and b at the new coordinates,
+6. Iterate: coordinates += dx, rebuild A and b at the new coordinates,
    repeat. Converged when max(abs(dx)) < COORD_TOL_DEFAULT for one
    iteration. If MAX_ITERATIONS_DEFAULT is reached first, the engine
    reports AdjustmentStatus.NOT_CONVERGED and does not present the last
    iterate as a valid solution.
-5. Before attempting a solve, the network is checked for sufficient
+7. Before attempting a solve, the network is checked for sufficient
    redundancy and connectivity (diagnostics.py); after the solve
    converges, the Jacobian at the solution is rank-checked via SVD to
    catch datum defects that connectivity alone would miss (e.g. an
@@ -119,7 +128,8 @@ class AdjustmentResult:
     rank: RankReport | None = None
     variance_factor: VarianceFactorResult | None = None
     chi_square_test: ChiSquareTestResult | None = None
-    unknown_order: list[str] = field(default_factory=list)  # free point ids, in unknown-vector order
+    unknown_order: list[str] = field(default_factory=list)  # point ids with unknown columns (free +
+                                                              # constrained-fixed), in unknown-vector order
 
 
 class AdjustmentEngine:
@@ -142,8 +152,12 @@ class AdjustmentEngine:
     # -- public API ---------------------------------------------------
 
     def run(self) -> AdjustmentResult:
-        free_ids = self.network.free_point_ids()
-        n_unknowns = 2 * len(free_ids)
+        unknown_ids = self.network.unknown_point_ids()
+        n_unknowns = 2 * len(unknown_ids)
+        constrained_points = [
+            self.network.points[pid] for pid in self.network.constrained_fixed_point_ids()
+        ]
+        n_pseudo_obs = 2 * len(constrained_points)
 
         # Observations with enabled=False are kept in self.network.observations
         # (so they're still shown in results/report) but never participate in
@@ -153,15 +167,15 @@ class AdjustmentEngine:
         active_obs = [o for o in self.network.observations if o.enabled]
         active_network = Network(points=self.network.points, observations=active_obs)
 
-        if not free_ids:
+        if not unknown_ids:
             return AdjustmentResult(
                 status=AdjustmentStatus.NO_FREE_POINTS,
-                message="Network has no free points; nothing to adjust.",
+                message="Network has no free (or constrained-fixed) points; nothing to adjust.",
                 is_valid=False,
                 iterations=0,
             )
 
-        redundancy = check_redundancy(active_network, n_unknowns)
+        redundancy = check_redundancy(active_network, n_unknowns, extra_observations=n_pseudo_obs)
         if not redundancy.sufficient:
             return AdjustmentResult(
                 status=AdjustmentStatus.INSUFFICIENT_OBSERVATIONS,
@@ -192,7 +206,7 @@ class AdjustmentEngine:
             )
 
         coords = {pid: [p.easting, p.northing] for pid, p in self.network.points.items()}
-        index_of = {pid: i for i, pid in enumerate(free_ids)}
+        index_of = {pid: i for i, pid in enumerate(unknown_ids)}
 
         history: list[ConvergenceRecord] = []
         converged = False
@@ -201,7 +215,9 @@ class AdjustmentEngine:
         iteration = 0
 
         for iteration in range(1, self.max_iterations + 1):
-            jacobian, misclosure, weights = self._build_system(active_obs, coords, index_of, n_unknowns)
+            jacobian, misclosure, weights = self._build_system(
+                active_obs, coords, index_of, n_unknowns, constrained_points
+            )
             sqrt_w = np.sqrt(weights)
             jacobian_w = jacobian * sqrt_w[:, None]
             misclosure_w = misclosure * sqrt_w
@@ -232,11 +248,13 @@ class AdjustmentEngine:
                 convergence_history=history,
                 redundancy=redundancy,
                 connectivity=connectivity,
-                unknown_order=free_ids,
+                unknown_order=unknown_ids,
             )
 
         # Final system at the converged coordinates, used for rank check and statistics.
-        jacobian, misclosure, weights = self._build_system(active_obs, coords, index_of, n_unknowns)
+        jacobian, misclosure, weights = self._build_system(
+            active_obs, coords, index_of, n_unknowns, constrained_points
+        )
         sqrt_w = np.sqrt(weights)
         jacobian_w = jacobian * sqrt_w[:, None]
         misclosure_w = misclosure * sqrt_w
@@ -258,7 +276,7 @@ class AdjustmentEngine:
                 redundancy=redundancy,
                 connectivity=connectivity,
                 rank=rank_report,
-                unknown_order=free_ids,
+                unknown_order=unknown_ids,
             )
 
         # --- Covariance (cofactor matrix Qxx) via SVD of the weighted Jacobian ---
@@ -310,16 +328,17 @@ class AdjustmentEngine:
             rank=rank_report,
             variance_factor=var_factor,
             chi_square_test=chi2,
-            unknown_order=free_ids,
+            unknown_order=unknown_ids,
         )
 
     # -- internals ------------------------------------------------------
 
-    def _build_system(self, observations, coords, index_of, n_unknowns):
+    def _build_system(self, observations, coords, index_of, n_unknowns, constrained_points=()):
         n_obs = len(observations)
-        jacobian = np.zeros((n_obs, n_unknowns))
-        misclosure = np.zeros(n_obs)
-        weights = np.zeros(n_obs)
+        n_pseudo = 2 * len(constrained_points)
+        jacobian = np.zeros((n_obs + n_pseudo, n_unknowns))
+        misclosure = np.zeros(n_obs + n_pseudo)
+        weights = np.zeros(n_obs + n_pseudo)
 
         for row, obs in enumerate(observations):
             if obs.obs_type == ObservationType.DISTANCE:
@@ -358,6 +377,26 @@ class AdjustmentEngine:
             else:  # pragma: no cover - exhaustive enum
                 raise ValueError(f"Unknown observation type: {obs.obs_type}")
 
+        # Pseudo-observations for constrained-fixed points: "this point's E (or
+        # N) equals its given value", weighted by 1/std_dev^2. Built directly
+        # here, not via geometry.py, since a self-referencing distance/azimuth
+        # would divide by zero (from_point == to_point == the same point).
+        row = n_obs
+        for point in constrained_points:
+            idx = index_of[point.id]
+            weight = 1.0 / (point.std_dev ** 2)
+            e_cur, n_cur = coords[point.id]
+
+            jacobian[row, 2 * idx] = 1.0
+            misclosure[row] = point.easting - e_cur
+            weights[row] = weight
+            row += 1
+
+            jacobian[row, 2 * idx + 1] = 1.0
+            misclosure[row] = point.northing - n_cur
+            weights[row] = weight
+            row += 1
+
         return jacobian, misclosure, weights
 
     @staticmethod
@@ -371,13 +410,16 @@ class AdjustmentEngine:
     def _build_point_results(self, coords, index_of, qxx, var_factor) -> dict[str, PointResult]:
         out: dict[str, PointResult] = {}
         for pid, point in self.network.points.items():
-            if point.kind == PointKind.FIXED:
+            idx = index_of.get(pid)
+            if idx is None:
+                # Hard-fixed: no unknown column, no uncertainty modeled (v1 original behavior).
                 out[pid] = PointResult(
                     id=pid, kind=PointKind.FIXED,
                     easting=coords[pid][0], northing=coords[pid][1],
                 )
                 continue
-            idx = index_of[pid]
+            # Free, or constrained-fixed (adjustable control): same treatment either way --
+            # `point.kind` (preserved below) is what distinguishes them for reporting.
             e_adj, n_adj = coords[pid]
             correction_e = e_adj - point.easting
             correction_n = n_adj - point.northing
@@ -391,7 +433,7 @@ class AdjustmentEngine:
             dof = var_factor.degrees_of_freedom
             ellipse = error_ellipse(block, sigma0_sq, dof, self.confidence_level)
             out[pid] = PointResult(
-                id=pid, kind=PointKind.FREE,
+                id=pid, kind=point.kind,
                 easting=e_adj, northing=n_adj,
                 correction_e=correction_e, correction_n=correction_n,
                 std_dev_e=std_e, std_dev_n=std_n,

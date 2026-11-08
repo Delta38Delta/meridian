@@ -57,7 +57,7 @@ def _network_from_schema(net_in: NetworkIn) -> Network:
     points = [
         Point(id=p.id, easting=p.easting, northing=p.northing,
               kind=PointKind.FIXED if p.kind == "fixed" else PointKind.FREE,
-              description=p.description)
+              description=p.description, std_dev=p.std_dev)
         for p in net_in.points
     ]
     observations = [

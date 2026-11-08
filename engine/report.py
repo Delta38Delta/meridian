@@ -37,9 +37,18 @@ def generate_report(network: Network, result: AdjustmentResult, title: str = "Su
     w("")
 
     w("-- Input points --")
-    w(f"{'id':<15}{'kind':<8}{'easting':>14}{'northing':>14}  description")
+    w(f"{'id':<15}{'kind':<8}{'easting':>14}{'northing':>14}{'ctrl std':>10}  description")
     for pid, p in sorted(network.points.items()):
-        w(f"{pid:<15}{p.kind.value:<8}{p.easting:>14.4f}{p.northing:>14.4f}  {p.description}")
+        ctrl_std = f"{p.std_dev:.4f}" if p.std_dev is not None else ""
+        w(f"{pid:<15}{p.kind.value:<8}{p.easting:>14.4f}{p.northing:>14.4f}{ctrl_std:>10}  {p.description}")
+    n_constrained = sum(1 for p in network.points.values() if p.std_dev is not None)
+    if n_constrained:
+        w("")
+        w(
+            f"Note: {n_constrained} fixed point(s) have a control std dev ('ctrl std') -- these are "
+            "CONSTRAINED, not held exactly: their coordinates are adjustable, pulled back toward the "
+            "given value with that weight, and their own uncertainty feeds the statistics below."
+        )
     w("")
 
     w("-- Input observations --")
@@ -67,6 +76,11 @@ def generate_report(network: Network, result: AdjustmentResult, title: str = "Su
     if result.redundancy:
         w("-- Redundancy --")
         w(f"Observations: {result.redundancy.n_observations}")
+        if n_constrained:
+            w(
+                f"  (includes {2 * n_constrained} control pseudo-observation(s) -- one E and one N "
+                f"per constrained fixed point -- not listed above under 'Input observations')"
+            )
         w(f"Unknowns:     {result.redundancy.n_unknowns}")
         w(f"Degrees of freedom (redundancy): {result.redundancy.degrees_of_freedom}")
         w("")
@@ -90,16 +104,18 @@ def generate_report(network: Network, result: AdjustmentResult, title: str = "Su
 
     w("-- Adjusted coordinates --")
     w(
-        f"{'id':<15}{'easting':>14}{'northing':>14}{'corr E':>12}{'corr N':>12}"
+        f"{'id':<15}{'kind':<10}{'easting':>14}{'northing':>14}{'corr E':>12}{'corr N':>12}"
         f"{'std E':>10}{'std N':>10}"
     )
     for pid in sorted(result.points):
         pr = result.points[pid]
-        if pr.kind == PointKind.FIXED:
-            w(f"{pid:<15}{pr.easting:>14.4f}{pr.northing:>14.4f}{'fixed':>12}{'':>12}{'':>10}{'':>10}")
+        if pr.correction_e is None:
+            # Hard-fixed: no unknown column, held exactly (v1 original behavior).
+            w(f"{pid:<15}{'fixed':<10}{pr.easting:>14.4f}{pr.northing:>14.4f}{'':>12}{'':>12}{'':>10}{'':>10}")
         else:
+            kind_label = "constrained" if pr.kind == PointKind.FIXED else "free"
             w(
-                f"{pid:<15}{pr.easting:>14.4f}{pr.northing:>14.4f}"
+                f"{pid:<15}{kind_label:<10}{pr.easting:>14.4f}{pr.northing:>14.4f}"
                 f"{pr.correction_e:>12.4f}{pr.correction_n:>12.4f}"
                 f"{_fmt(pr.std_dev_e, 4):>10}{_fmt(pr.std_dev_n, 4):>10}"
             )
@@ -108,7 +124,7 @@ def generate_report(network: Network, result: AdjustmentResult, title: str = "Su
     w(f"-- Error ellipses (confidence level shown per point) --")
     for pid in sorted(result.points):
         pr = result.points[pid]
-        if pr.kind == PointKind.FIXED or pr.error_ellipse is None:
+        if pr.error_ellipse is None:
             continue
         el = pr.error_ellipse
         flag = "" if el.applicable else "  [NOTE: " + el.note + "]"

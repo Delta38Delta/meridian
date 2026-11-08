@@ -21,6 +21,7 @@ class PointIn(BaseModel):
     northing: float
     kind: Literal["fixed", "free"] = "free"
     description: str = ""
+    std_dev: Optional[float] = None  # only meaningful when kind="fixed" -- see engine/model.py Point.std_dev
 
 
 class ObservationIn(BaseModel):

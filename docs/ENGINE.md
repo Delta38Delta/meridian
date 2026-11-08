@@ -36,9 +36,10 @@ what is explicitly out of scope and why.
 
 * **Point**: `id`, `easting`, `northing`, `kind` (`fixed` or `free`),
   `description`.
-  * `fixed`: treated as error-free control. Its coordinates are held
-    exactly throughout the adjustment and contribute no unknowns.
-    **v1 does not model uncertainty in control coordinates** — see
+  * `fixed`: control. By default treated as error-free -- coordinates
+    held exactly, no unknowns contributed. Giving it a `std_dev` makes
+    it a *constrained* control point instead (see section 6b): still
+    isotropic-only, no correlated/elliptical control uncertainty -- see
     section 9.
   * `free`: an unknown point. Its given coordinates are the
     *approximate* (starting) coordinates for the iteration, not a
@@ -135,9 +136,11 @@ how much they reinforce or conflict with each other.
 
 ## 5. Nonlinear weighted least squares
 
-Unknowns `x` are the `(E, N)` corrections for every FREE point, ordered
-by sorted point id (`Network.free_point_ids()`); fixed points contribute
-no unknowns.
+Unknowns `x` are the `(E, N)` corrections for every point in
+`Network.unknown_point_ids()`, ordered by sorted point id: every FREE
+point, plus every FIXED point that has a `std_dev` set (a *constrained*
+control point -- see §6b). A FIXED point with no `std_dev` contributes no
+unknowns and is held exactly at its given coordinates.
 
 Each iteration:
 
@@ -190,6 +193,50 @@ Checked, in this order, every run:
    structural property of the observation types, not of the graph.
    `AdjustmentStatus.RANK_DEFICIENT` is reported with the deficiency
    count; **the engine never invents a constraint to force a solution**.
+
+## 6b. Constrained adjustment (control-coordinate uncertainty)
+
+By default, a FIXED point is treated as error-free: its coordinates are
+held exactly, contribute no unknowns, and no uncertainty on it feeds into
+any statistic. Setting `Point.std_dev` on a fixed point (in the project's
+linear unit) switches that one point to a **constrained** adjustment
+instead:
+
+* The point gets two unknowns, `(dE, dN)`, exactly like a free point --
+  it is included in `Network.unknown_point_ids()` and gets its own
+  columns in the Jacobian.
+* Two pseudo-observation rows are added directly in
+  `AdjustmentEngine._build_system` (not via `geometry.py`, since a
+  self-referencing distance/azimuth would divide by zero): "this point's
+  E equals its given value" and "...N equals its given value", each
+  weighted by `1 / std_dev²`, with partial derivative 1 for its own
+  coordinate and 0 elsewhere.
+* These two rows count toward `n_observations`, `WSS`, the estimated
+  variance factor, and the chi-square test exactly like any real
+  observation -- a constrained point's own uncertainty genuinely feeds
+  the error budget, rather than being assumed away. Each constrained
+  point therefore adds +2 unknowns and +2 observations, leaving
+  redundancy (degrees of freedom) for the rest of the network unchanged.
+* The point's `PointResult` gets a `correction_e`/`correction_n`,
+  `std_dev_e`/`std_dev_n`, and error ellipse computed exactly as for a
+  free point -- `PointResult.kind` stays `FIXED` so the report/UI can
+  still tell it apart from a traverse point, but a hard-fixed point is
+  distinguished from a constrained one by `correction_e is None` (hard)
+  vs. not `None` (constrained), not by `kind` alone.
+
+This is the standard way a least-squares adjustment handles control that
+is not perfectly known (Ghilani, *Adjustment Computations*, ch. 20-21),
+and is conceptually identical to what Star\*Net does internally with its
+own `fixed_linear_std_err` setting -- the difference here is that it is
+an explicit, per-point, user-supplied value rather than one tiny global
+default applied uniformly. Still isotropic only in v1: there is no
+correlated or elliptical (direction-dependent) prior on a control point's
+uncertainty, consistent with the no-observation-correlation limitation in
+§4.
+
+Setting `std_dev` on a FREE point is rejected at the model level
+(`Point.__post_init__`) -- a free point's uncertainty is already fully
+unconstrained; giving it a "prior" is not a supported v1 concept.
 
 ## 7. Statistics
 
@@ -259,16 +306,12 @@ convergence.
 
 ## 9. Explicitly out of scope for v1 (do not assume these work)
 
-* **Constrained adjustment with control-coordinate uncertainty.** All
-  `fixed` points are currently treated as error-free. The engine's
-  internal structure (observation equations driven purely by partials
-  with respect to unknown coordinates, cofactor propagation via `Qxx`)
-  is designed so that promoting a fixed point to "weighted control"
-  later — adding its own 2 unknowns plus pseudo-observations of its a
-  priori coordinates with a stated uncertainty — is additive: it does
-  not require re-deriving any observation equation in §3. It is not
-  implemented, and no "fixed" point's uncertainty is used anywhere in
-  the current statistics.
+* **Constrained adjustment is implemented, but isotropic-only.** A fixed
+  point given a `std_dev` (see §6b) becomes adjustable with a weighted
+  prior, and its uncertainty genuinely feeds the statistics. What is
+  *not* implemented: a correlated or elliptical (direction-dependent)
+  prior on a control point's uncertainty -- only a single scalar
+  standard deviation, applied equally to E and N.
 * **Correlated observations.** The weight matrix is always diagonal.
 * 1D / vertical (levelling) networks.
 * Full 3D adjustment.

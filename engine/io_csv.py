@@ -9,8 +9,14 @@ principle of never silently inventing inputs.
 
 Expected CSV schemas:
 
-points.csv columns: id, easting, northing, kind, description
+points.csv columns: id, easting, northing, kind, description, std_dev
   - kind: "fixed" or "free" (case-insensitive)
+  - std_dev: optional, in the project's linear unit. Only meaningful when
+    kind=fixed: absent/blank means this control point is held exactly (the
+    original v1 behavior); a positive value makes it a CONSTRAINED fixed
+    point -- its coordinates become adjustable, pulled back toward the
+    given value with weight 1/std_dev^2, and its own uncertainty feeds the
+    adjustment's statistics. Setting it on a kind=free row is an error.
 
 observations.csv columns:
   id, obs_type, from_point, to_point, at_point, value, std_dev, std_dev_unit, note, enabled
@@ -33,7 +39,7 @@ from dataclasses import dataclass, field
 
 from .model import AngleUnit, Network, Observation, ObservationType, Point, PointKind
 
-POINTS_FIELDS = ["id", "easting", "northing", "kind", "description"]
+POINTS_FIELDS = ["id", "easting", "northing", "kind", "description", "std_dev"]
 OBSERVATIONS_FIELDS = [
     "id", "obs_type", "from_point", "to_point", "at_point", "value", "std_dev", "std_dev_unit", "note", "enabled",
 ]
@@ -88,7 +94,30 @@ def parse_points_csv(text: str) -> tuple[list[Point], list[str]]:
             continue
         kind = PointKind.FIXED if kind_raw == "fixed" else PointKind.FREE
 
-        points.append(Point(id=pid, easting=easting, northing=northing, kind=kind, description=_get(row, "description")))
+        std_dev_raw = _get(row, "std_dev")
+        std_dev: float | None = None
+        if std_dev_raw:
+            try:
+                std_dev = float(std_dev_raw)
+            except ValueError:
+                errors.append(f"points.csv line {line_no} ({pid}): std_dev is not a number")
+                continue
+            if std_dev <= 0:
+                errors.append(f"points.csv line {line_no} ({pid}): std_dev must be > 0, got {std_dev}")
+                continue
+            if kind != PointKind.FIXED:
+                errors.append(
+                    f"points.csv line {line_no} ({pid}): std_dev is only meaningful for kind=fixed "
+                    f"(constrained control); got kind='{kind_raw}'"
+                )
+                continue
+
+        points.append(
+            Point(
+                id=pid, easting=easting, northing=northing, kind=kind,
+                description=_get(row, "description"), std_dev=std_dev,
+            )
+        )
 
     if errors:
         raise NetworkValidationError(errors)
@@ -219,5 +248,6 @@ def points_to_csv(network: Network, adjusted_coords: dict[str, tuple[float, floa
         writer.writerow({
             "id": pid, "easting": e, "northing": n,
             "kind": p.kind.value, "description": p.description,
+            "std_dev": p.std_dev if p.std_dev is not None else "",
         })
     return buf.getvalue()

@@ -30,7 +30,11 @@
     <section class="panel" id="importPanel">
       <h2>1. Import a network</h2>
       <p class="hint">
-        Points CSV columns: <code>id,easting,northing,kind,description</code> (kind = fixed/free).
+        Points CSV columns: <code>id,easting,northing,kind,description,std_dev</code> (kind = fixed/free;
+        <code>std_dev</code> is optional and only meaningful when kind=fixed &mdash; leave it blank to hold that
+        control point exactly, as before, or give it a positive value to make it a <em>constrained</em> control
+        point: its coordinates become adjustable, pulled back toward the given value with that weight, and its
+        own uncertainty feeds the adjustment's statistics).
         Observations CSV columns: <code>id,obs_type,from_point,to_point,at_point,value,std_dev,std_dev_unit,note,enabled</code>
         (obs_type = distance/azimuth/angle; distances are horizontal grid distances in your project's linear unit &mdash;
         this tool does not reduce slope or ground distances for you; <code>enabled</code> is optional, defaults to true
@@ -51,11 +55,11 @@
     </section>
 
     <section class="panel" id="dataPanel">
-      <h2>2. Points <span class="muted">(fixed = control, held exactly; free = unknown, adjusted)</span></h2>
+      <h2>2. Points <span class="muted">(fixed = control, held exactly unless given a ctrl std dev; free = unknown, adjusted)</span></h2>
       <div class="table-wrap">
         <table id="pointsTable">
           <thead>
-            <tr><th>ID</th><th>Easting</th><th>Northing</th><th>Kind</th><th>Description</th><th></th></tr>
+            <tr><th>ID</th><th>Easting</th><th>Northing</th><th>Kind</th><th title="Control std dev: only for fixed points, leave blank to hold exactly">Ctrl Std Dev</th><th>Description</th><th></th></tr>
           </thead>
           <tbody></tbody>
         </table>

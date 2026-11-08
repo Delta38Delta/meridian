@@ -407,3 +407,79 @@ def test_disabling_the_only_connecting_observation_disconnects_the_point():
             o.enabled = True
     restored = AdjustmentEngine(net).run()
     assert restored.status == AdjustmentStatus.CONVERGED
+
+
+# ---------------------------------------------------------------------------
+# 8. Constrained adjustment: a fixed point given a std_dev becomes adjustable,
+#    pulled toward its given coordinates with that weight, instead of held
+#    exactly. Hand-verified: with A at the origin and B on the same axis,
+#    the problem stays exactly linear (B's northing is never pulled off 0),
+#    so the weighted least-squares solution for B's easting correction is
+#    a simple two-observation weighted mean, computable by hand.
+# ---------------------------------------------------------------------------
+
+def test_constrained_fixed_point_is_pulled_by_an_observation():
+    net = Network()
+    net.add_point(Point("A", 0.0, 0.0, PointKind.FIXED))
+    # B is "fixed" but constrained: std_dev=1.0 means it is NOT held exactly --
+    # it gets its own 2 unknowns, pulled back toward (100, 0) with weight 1/1.0^2.
+    net.add_point(Point("B", 100.0, 0.0, PointKind.FIXED, std_dev=1.0))
+    net.add_observation(dist_obs("d_AB", "A", "B", 101.0, sigma=0.1))
+
+    result = AdjustmentEngine(net).run()
+
+    assert result.status == AdjustmentStatus.CONVERGED
+    assert result.unknown_order == ["B"]  # B has unknown columns; A does not
+
+    # Weighted least squares for B's easting correction dE, from two rows:
+    # the real distance observation (coefficient 1, misclosure 1, weight 100)
+    # and B's own easting pseudo-observation (coefficient 1, misclosure 0,
+    # weight 1): dE = (100*1*1 + 1*1*0) / (100*1 + 1*1) = 100/101.
+    expected_de = 100.0 / 101.0
+    b = result.points["B"]
+    assert b.kind == PointKind.FIXED  # still reported as control, not "free"
+    assert b.correction_e == pytest.approx(expected_de, abs=1e-6)
+    assert b.correction_n == pytest.approx(0.0, abs=1e-9)  # nothing pulls N off 0
+    assert b.easting == pytest.approx(100.0 + expected_de, abs=1e-6)
+    assert b.std_dev_e is not None and b.std_dev_e > 0  # uncertainty IS modeled now
+    assert b.error_ellipse is not None
+
+    # A, with no std_dev, is still held exactly: no unknown, no uncertainty.
+    a = result.points["A"]
+    assert a.correction_e is None
+    assert a.std_dev_e is None
+    assert a.error_ellipse is None
+
+    # Redundancy: 1 real observation + 2 pseudo (B's E, N) - 2 unknowns (B's E, N) = dof 1.
+    assert result.redundancy.n_observations == 3
+    assert result.redundancy.n_unknowns == 2
+    assert result.redundancy.degrees_of_freedom == 1
+    assert result.variance_factor.applicable
+    # WSS = 100*(1/101)^2 + 1*(100/101)^2 = 10100/10201 (the pseudo-N row contributes 0).
+    assert result.variance_factor.sigma0_squared == pytest.approx(10100.0 / 10201.0, rel=1e-6)
+
+    obr = next(o for o in result.observations if o.id == "d_AB")
+    assert obr.residual == pytest.approx(1.0 / 101.0, abs=1e-6)
+
+
+def test_fixed_point_without_std_dev_is_still_held_exactly():
+    # Same network, no std_dev on B: regression check that omitting it
+    # reproduces the original v1 behavior exactly -- B is hard-fixed, so with
+    # no free points at all there is nothing to adjust.
+    net = Network()
+    net.add_point(Point("A", 0.0, 0.0, PointKind.FIXED))
+    net.add_point(Point("B", 100.0, 0.0, PointKind.FIXED))
+    net.add_observation(dist_obs("d_AB", "A", "B", 101.0, sigma=0.1))
+
+    result = AdjustmentEngine(net).run()
+    assert result.status == AdjustmentStatus.NO_FREE_POINTS
+
+
+def test_std_dev_on_a_free_point_is_rejected():
+    with pytest.raises(ValueError, match="std_dev is only meaningful for fixed"):
+        Point("P", 0.0, 0.0, PointKind.FREE, std_dev=1.0)
+
+
+def test_non_positive_std_dev_on_a_fixed_point_is_rejected():
+    with pytest.raises(ValueError, match="std_dev must be > 0"):
+        Point("A", 0.0, 0.0, PointKind.FIXED, std_dev=0.0)

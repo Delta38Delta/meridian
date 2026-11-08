@@ -71,8 +71,14 @@ class RedundancyReport:
     sufficient: bool
 
 
-def check_redundancy(network: Network, n_unknowns: int) -> RedundancyReport:
-    n_obs = len(network.observations)
+def check_redundancy(network: Network, n_unknowns: int, extra_observations: int = 0) -> RedundancyReport:
+    """`extra_observations` counts constraint rows that aren't `Observation`
+    objects in `network.observations` -- specifically, the two pseudo-
+    observations (one per coordinate) a constrained-fixed point contributes.
+    Each such point adds exactly 2 unknowns and 2 pseudo-observations, so it
+    does not change redundancy by itself; passing this keeps the reported
+    degrees of freedom correct without inventing fake Observation rows."""
+    n_obs = len(network.observations) + extra_observations
     dof = n_obs - n_unknowns
     return RedundancyReport(
         n_observations=n_obs,

@@ -97,3 +97,35 @@ def test_enabled_column_rejects_invalid_value():
     )
     with pytest.raises(NetworkValidationError):
         parse_observations_csv(bad)
+
+
+def test_points_std_dev_column_defaults_to_none_when_absent_or_blank():
+    # POINTS_CSV above has no "std_dev" column at all.
+    points, _ = parse_points_csv(POINTS_CSV)
+    assert all(p.std_dev is None for p in points)
+
+
+def test_points_std_dev_column_parses_on_a_fixed_point():
+    csv_text = (
+        "id,easting,northing,kind,description,std_dev\n"
+        "A,0,0,fixed,control monument,0.02\n"
+        "B,100,0,fixed,control monument,\n"
+        "P,40,30,free,traverse point,\n"
+    )
+    points, _ = parse_points_csv(csv_text)
+    by_id = {p.id: p for p in points}
+    assert by_id["A"].std_dev == pytest.approx(0.02)
+    assert by_id["B"].std_dev is None  # blank -> held exactly, as before
+    assert by_id["P"].std_dev is None
+
+
+def test_points_std_dev_rejected_on_a_free_point():
+    bad = "id,easting,northing,kind,description,std_dev\nP,0,0,free,,0.02\n"
+    with pytest.raises(NetworkValidationError):
+        parse_points_csv(bad)
+
+
+def test_points_std_dev_rejected_when_non_positive():
+    bad = "id,easting,northing,kind,description,std_dev\nA,0,0,fixed,,0\n"
+    with pytest.raises(NetworkValidationError):
+        parse_points_csv(bad)

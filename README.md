@@ -76,11 +76,11 @@ for reference.
 
 ```
 $ python -m pytest -q
-.................................                                        [100%]
-33 passed in 0.5s
+.........................................                                [100%]
+41 passed in 0.5s
 ```
 
-What the 28 tests actually check (not just "it runs"):
+What the tests actually check (not just "it runs"):
 
 * **Hand-verified exact case** (`test_hand_verified_resection_converges_to_known_point`):
   a 3-4-5 triangle scaled by 10 (distances 50 and `30·√5`, both
@@ -109,6 +109,13 @@ What the 28 tests actually check (not just "it runs"):
   marked `EXCLUDED`), and disabling the sole observation connecting a point
   correctly produces `DISCONNECTED_NETWORK` rather than silently solving
   around it.
+* **Constrained adjustment** (`test_constrained_fixed_point_is_pulled_by_an_observation`,
+  `test_fixed_point_without_std_dev_is_still_held_exactly`): a fixed point
+  given a `std_dev` becomes adjustable with a weighted prior toward its
+  given coordinates, rather than held exactly — hand-verified against a
+  simple two-observation weighted mean (exact fractions, not just "runs");
+  omitting `std_dev` is checked to reproduce the original hard-fixed
+  behavior exactly.
 * **Insufficient constraints**, three distinct failure modes, each
   asserted to be *reported*, not crashed past or silently "solved":
   too few observations for the unknown count; a free point with no
@@ -145,6 +152,13 @@ has been performed; none is claimed.
   kept exactly as entered and shown in every output, but excluded from
   the adjustment — equivalent to Star*Net's freeze/unfreeze, without
   deleting or losing the row.
+* **Constrained adjustment**: giving a fixed point a control standard
+  deviation (the "Ctrl Std Dev" column) makes it adjustable instead of
+  held exactly — its coordinates get a small correction, standard
+  deviation, and error ellipse like a free point, and its own uncertainty
+  feeds the variance factor and chi-square test. Isotropic only (one
+  scalar std dev, no correlated/elliptical control uncertainty); see
+  `docs/ENGINE.md` §6b.
 * Nonlinear nonlinear weighted least-squares engine: analytic Jacobian,
   SVD-based (not normal-equation-based) linear solve, documented
   convergence criterion, angular wraparound handling.
@@ -168,11 +182,10 @@ has been performed; none is claimed.
 
 ## Known limitations (see `docs/ENGINE.md` §9 for the full, precise list)
 
-* **No constrained adjustment with control-coordinate uncertainty yet.**
-  All fixed points are treated as exactly, perfectly known. The engine is
-  structured so this can be added without re-deriving the existing
-  observation equations, but it is not implemented, and no uncertainty on
-  "fixed" points feeds into any statistic you see today.
+* **Constrained adjustment is isotropic only.** A fixed point's control
+  uncertainty is a single scalar standard deviation applied equally to
+  E and N — there is no correlated or elliptical (direction-dependent)
+  prior on control.
 * No correlation between observations (the weight matrix is always
   diagonal).
 * No 1D/levelling networks, no full 3D adjustment, no GNSS vector

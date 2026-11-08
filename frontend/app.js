@@ -3,7 +3,9 @@
 // through the render* functions so the DOM never drifts from the data.
 
 const state = {
-  points: [],        // { id, easting, northing, kind, description }
+  points: [],        // { id, easting, northing, kind, description, std_dev }
+                     // std_dev: only meaningful when kind="fixed" -- null/absent means
+                     // held exactly; a positive number makes it a constrained control point.
   observations: [],  // { id, obs_type, from_point, to_point, at_point, value, std_dev, std_dev_unit, note }
   lastResult: null,
   lastReport: "",
@@ -92,6 +94,7 @@ function renderPointsTable() {
   tbody.innerHTML = "";
   state.points.forEach((p, idx) => {
     const tr = document.createElement("tr");
+    const isFixed = p.kind === "fixed";
     tr.innerHTML = `
       <td><input value="${esc(p.id)}" data-f="id"/></td>
       <td><input type="number" step="any" value="${p.easting}" data-f="easting"/></td>
@@ -102,13 +105,24 @@ function renderPointsTable() {
           <option value="fixed" ${p.kind === "fixed" ? "selected" : ""}>fixed</option>
         </select>
       </td>
+      <td><input type="number" step="any" min="0" value="${p.std_dev ?? ""}" data-f="std_dev"
+            title="Control std dev (constrained adjustment). Leave blank to hold this point exactly. Only applies to fixed points."
+            placeholder="${isFixed ? "exact" : "n/a"}" ${isFixed ? "" : "disabled"}/></td>
       <td><input value="${esc(p.description || "")}" data-f="description"/></td>
       <td><button class="row-delete" title="Delete point">&times;</button></td>
     `;
     tr.querySelectorAll("[data-f]").forEach((el) => {
       el.addEventListener("change", (e) => {
         const f = e.target.dataset.f;
-        p[f] = f === "easting" || f === "northing" ? parseFloat(e.target.value) : e.target.value;
+        if (f === "easting" || f === "northing") {
+          p[f] = parseFloat(e.target.value);
+        } else if (f === "std_dev") {
+          p.std_dev = e.target.value === "" ? null : parseFloat(e.target.value);
+        } else {
+          p[f] = e.target.value;
+          if (f === "kind" && p.kind !== "fixed") p.std_dev = null; // not meaningful on a free point
+        }
+        if (f === "kind") renderPointsTable(); // toggle std_dev enabling
         renderPlot();
       });
     });
@@ -175,7 +189,7 @@ function esc(s) {
 }
 
 $("addPointBtn").addEventListener("click", () => {
-  state.points.push({ id: `P${state.points.length + 1}`, easting: 0, northing: 0, kind: "free", description: "" });
+  state.points.push({ id: `P${state.points.length + 1}`, easting: 0, northing: 0, kind: "free", description: "", std_dev: null });
   renderPointsTable();
 });
 
@@ -200,6 +214,7 @@ async function runAdjustment() {
       points: state.points.map((p) => ({
         id: p.id, easting: Number(p.easting), northing: Number(p.northing),
         kind: p.kind, description: p.description || "",
+        std_dev: p.kind === "fixed" && p.std_dev != null && p.std_dev !== "" ? Number(p.std_dev) : null,
       })),
       observations: state.observations.map((o) => ({
         id: o.id, obs_type: o.obs_type, from_point: o.from_point, to_point: o.to_point,
@@ -284,8 +299,9 @@ function renderResultsPointsTable(result) {
     const p = points[pid];
     const el = p.error_ellipse;
     const tr = document.createElement("tr");
+    const kindLabel = p.kind === "fixed" && p.correction_e != null ? "fixed (constrained)" : p.kind;
     tr.innerHTML = `
-      <td>${pid}</td><td>${p.kind}</td>
+      <td>${pid}</td><td>${kindLabel}</td>
       <td>${fmt(p.easting, 4)}</td><td>${fmt(p.northing, 4)}</td>
       <td>${fmt(p.correction_e, 4)}</td><td>${fmt(p.correction_n, 4)}</td>
       <td>${fmt(p.std_dev_e, 4)}</td><td>${fmt(p.std_dev_n, 4)}</td>
