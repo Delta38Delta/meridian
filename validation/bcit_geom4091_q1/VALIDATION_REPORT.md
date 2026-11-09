@@ -99,7 +99,42 @@ dof=10):
 Full reports: [`meridian_report.txt`](meridian_report.txt) (with blunder) and
 [`meridian_report_blunder_removed.txt`](meridian_report_blunder_removed.txt) (without).
 
-## 5. Conclusion
+## 5. Run 3 — constrained adjustment (new feature), on the clean network
+
+Meridian gained a constrained-adjustment feature after this validation was
+first written: a fixed point can be given a control standard deviation
+instead of being held exactly, becoming adjustable with a weighted prior.
+This dataset has no Star\*Net ground truth for that (the assignment's own
+`.snproj` holds P1/P2 via a near-zero `fixed_linear_std_err`, i.e.
+effectively exact, same as this project's default) — so this run is a
+feature demonstration on real data, not a tool-vs-tool comparison.
+
+Took the clean (blunder-disabled) network from Run 2 and gave **both P1
+and P2 a hypothetical control std dev of 0.005 m (5 mm)** — a plausible
+published-monument uncertainty, picked for illustration, not given by the
+assignment:
+
+| | Hard-fixed (Run 2) | Constrained (±5mm) |
+|---|---|---|
+| Unknowns | 10 | 14 (+4: P1, P2 each get E, N) |
+| Observations | 20 | 24 (+4: one E/N pseudo-row per constrained point) |
+| Degrees of freedom | 10 | 10 (unchanged — +4/+4 cancels) |
+| Weighted sum of squares | 3.299 | 3.299 (effectively unchanged) |
+| Chi-square @ 5% | PASSED | PASSED (bounds 3.247–20.483) |
+| P1 / P2 correction | n/a (held exact) | ~0.0000 m (both) |
+| P1 / P2 std dev | n/a (no uncertainty modeled) | ±2.7–2.9 mm (both) |
+| P1 / P2 error ellipse | none | semi-major 8.2mm, semi-minor 7.8mm |
+
+P1 and P2 barely move (sub-tenth-of-a-mm correction) because the real
+observations are already consistent with the given control to well within
+the 5mm prior — exactly the expected behavior when control uncertainty is
+loose relative to the data: the adjustment trusts the data, control stays
+put, but now correctly reports that control's own uncertainty (±2.7–2.9mm)
+instead of claiming it is known to zero. Full report:
+[`meridian_report_constrained.txt`](meridian_report_constrained.txt);
+input: [`points_constrained.csv`](points_constrained.csv).
+
+## 6. Conclusion
 
 On a real, independently-adjusted network (not synthetic/noise-free test
 data), Meridian:
@@ -114,6 +149,9 @@ data), Meridian:
 4. After disabling that one observation (new feature), converged cleanly,
    passed chi-square, and produced millimetre-level coordinate precision —
    behaving exactly as expected once given good data.
+5. With constrained adjustment (new feature) applied to P1/P2 on the clean
+   network, reproduced the same fit (WSS, chi-square) while correctly
+   reporting control-point uncertainty that was previously left unmodeled.
 
 This is the first validation of Meridian against a trusted external tool
 on real data, not synthetic test cases. It is **not** a full certification
