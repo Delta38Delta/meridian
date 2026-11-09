@@ -54,6 +54,32 @@
       <div id="importErrors" class="errors" role="alert"></div>
     </section>
 
+    <section class="panel" id="traversePanel">
+      <h2>Traverse shorthand <span class="muted">(optional &mdash; one row per station instead of typing every from/to/at observation by hand)</span></h2>
+      <p class="hint">
+        Columns: <code>station,bs_point,angle,angle_std_dev,angle_std_dev_unit,distance,distance_std_dev,easting,northing,kind,description,note</code>.
+        One row per station, in walking order. <code>angle</code> is the angle right turned at that station, from
+        <code>bs_point</code> to the NEXT row's station &mdash; plain decimal degrees or D-M-S
+        (<code>163-59-30</code> / <code>163&deg;59'30&quot;</code>) are both accepted. <code>bs_point</code> defaults
+        to the previous row's station (the first row must give it explicitly). Leave <code>easting/northing/kind</code>
+        blank for an intermediate station &mdash; its approximate starting coordinate is computed automatically by
+        dead-reckoning the angle+distance chain; give them on the first row (and, to close onto a second control
+        point, the last row) to anchor to known control, or just reuse an id already in the points table below.
+        The last row has no angle/distance (nothing follows it). A <strong>loop</strong> traverse repeats the first
+        row's station id as the last row; a <strong>closed/link</strong> traverse ends on a different known point;
+        an open traverse is fine too, just without a closure check.
+      </p>
+      <div class="file-row">
+        <label class="file-label">Traverse shorthand CSV
+          <input type="file" id="traverseFile" accept=".csv" />
+        </label>
+        <button id="traverseClosureBtn" class="btn">Check closure</button>
+        <button id="traverseAddBtn" class="btn btn-primary">Add to network &darr;</button>
+      </div>
+      <div id="traverseErrors" class="errors" role="alert"></div>
+      <div id="traverseClosureResult" class="stats-grid"></div>
+    </section>
+
     <section class="panel" id="dataPanel">
       <h2>2. Points <span class="muted">(fixed = control, held exactly unless given a ctrl std dev; free = unknown, adjusted)</span></h2>
       <div class="table-wrap">

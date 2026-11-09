@@ -86,6 +86,90 @@ $("clearBtn").addEventListener("click", () => {
 });
 
 // ---------------------------------------------------------------------
+// Traverse shorthand (one row per station -> expands to normal points/observations)
+// ---------------------------------------------------------------------
+
+function existingPointsPayload() {
+  return state.points.map((p) => ({
+    id: p.id, easting: Number(p.easting), northing: Number(p.northing),
+    kind: p.kind, description: p.description || "",
+    std_dev: p.kind === "fixed" && p.std_dev != null && p.std_dev !== "" ? Number(p.std_dev) : null,
+  }));
+}
+
+function showTraverseErrors(errors) {
+  $("traverseErrors").textContent = errors.length ? "Traverse shorthand problem:\n" + errors.map((e) => "  - " + e).join("\n") : "";
+}
+
+async function readTraverseFile() {
+  const f = $("traverseFile").files[0];
+  if (!f) {
+    showTraverseErrors(["Select a traverse shorthand CSV first."]);
+    return null;
+  }
+  return readFileAsText(f);
+}
+
+async function postTraverse(path, traverseCsv) {
+  const resp = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ existing_points: existingPointsPayload(), traverse_csv: traverseCsv }),
+  });
+  const body = await resp.json();
+  if (!resp.ok) {
+    const errors = (body.detail && body.detail.errors) || [JSON.stringify(body.detail || body)];
+    showTraverseErrors(errors);
+    return null;
+  }
+  showTraverseErrors([]);
+  return body;
+}
+
+$("traverseClosureBtn").addEventListener("click", async () => {
+  const csv = await readTraverseFile();
+  if (csv === null) return;
+  const body = await postTraverse("/api/traverse/closure", csv);
+  if (!body) {
+    $("traverseClosureResult").innerHTML = "";
+    return;
+  }
+  renderTraverseClosure(body.closure);
+});
+
+$("traverseAddBtn").addEventListener("click", async () => {
+  const csv = await readTraverseFile();
+  if (csv === null) return;
+  const body = await postTraverse("/api/traverse/expand", csv);
+  if (!body) return;
+  body.new_points.forEach((p) => state.points.push({ ...p }));
+  body.new_observations.forEach((o) => state.observations.push({ ...o }));
+  renderPointsTable();
+  renderObsTable();
+  renderPlot();
+});
+
+function renderTraverseClosure(c) {
+  const box = $("traverseClosureResult");
+  if (!c) { box.innerHTML = ""; return; }
+  const typeLabel = { loop: "Loop (closes on its own start)", link: "Closed/link (closes on a second known point)", open: "Open (no known closing point -- nothing to check)" }[c.traverse_type] || c.traverse_type;
+  const cards = [
+    ["Traverse type", typeLabel],
+    ["Legs", c.n_legs],
+    ["Perimeter", fmt(c.perimeter, 3)],
+  ];
+  if (c.misclosure_distance != null) {
+    cards.push(["Misclosure (dE, dN)", `${fmt(c.misclosure_easting, 4)}, ${fmt(c.misclosure_northing, 4)}`]);
+    cards.push(["Misclosure distance", fmt(c.misclosure_distance, 4)]);
+    cards.push(["Precision ratio", c.precision_ratio_denominator != null ? `1 : ${fmt(c.precision_ratio_denominator, 0)}` : "n/a"]);
+  }
+  box.innerHTML = cards
+    .map(([label, value]) => `<div class="stat-card"><div class="label">${label}</div><div class="value">${value}</div></div>`)
+    .join("") +
+    `<p class="hint" style="width:100%">Raw dead-reckoned closure, before any least-squares adjustment -- a quick field-style sanity check only. Run the full adjustment below for the real result (residuals, chi-square, standardized-residual flags).</p>`;
+}
+
+// ---------------------------------------------------------------------
 // Editable points / observations tables
 // ---------------------------------------------------------------------
 

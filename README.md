@@ -56,6 +56,52 @@ project** to populate it with the bundled example network, or import your
 own `points.csv` / `observations.csv` (column formats are shown on the
 page and documented in `docs/ENGINE.md` §2 and `engine/io_csv.py`).
 
+### Sharing this with someone else to try
+
+There's no hosted version and none is planned for v1 — everyone runs their
+own local copy, so each person's data stays on their own machine. Give
+them this repository (zip, `git clone`, however) and the four commands
+above; `http://localhost:8000/` is local to their machine, not a link you
+can send. If they update their copy later (e.g. `git pull`), they just
+restart the `uvicorn` command — no separate build or cache-clearing step.
+
+## Traverse shorthand entry & raw closure check
+
+Typing a full `from_point,to_point,at_point` row by hand for every single
+angle and distance shot is the single most tedious and error-prone part of
+entering a real traverse (see `validation/bcit_geom4091_q1/` — getting a
+real dataset into this format, including hand-computing approximate
+starting coordinates for every free station, was most of the work). The
+**Traverse shorthand** panel on the import page removes both of those
+steps for the common case of a sequential traverse:
+
+* One row per station, in walking order, instead of one row per
+  observation — see the in-app help text, or `engine/traverse.py`'s module
+  docstring, for the exact column format.
+* Approximate starting coordinates for free stations are computed
+  automatically by dead-reckoning the angle+distance chain, instead of by
+  hand.
+* `angle` accepts plain decimal degrees or a D-M-S string
+  (`163-59-30`, `163°59'30"`) — a common field/export format this engine's
+  own observations.csv does not otherwise accept.
+* Works for an **open** traverse, a **loop** traverse (last row repeats
+  the first row's station id), and a **closed/link** traverse (last row is
+  a second, already-known point) — all three are the same kind of network
+  to the underlying adjustment engine; nothing new was added to the
+  adjustment math itself (see `engine/traverse.py`'s module docstring).
+* **Check closure** runs the classic raw (pre-least-squares) linear
+  misclosure check — perimeter, misclosure distance, precision ratio
+  (`1 : X`) — a quick field-style sanity read before committing to the
+  real weighted least-squares adjustment below it. It is intentionally
+  separate from, and not a replacement for, that adjustment's own
+  residuals/chi-square/standardized-residual diagnostics.
+* **Add to network** expands the shorthand into ordinary points and
+  observations and merges them into the editable tables — from that point
+  on they are indistinguishable from hand-typed or CSV-imported rows.
+
+See `tests/test_traverse.py` for worked loop and link examples (including
+a deliberately-blundered one) with hand-checkable expected misclosures.
+
 ## Sample project
 
 [`examples/sample_points.csv`](examples/sample_points.csv) and
@@ -76,8 +122,8 @@ for reference.
 
 ```
 $ python -m pytest -q
-.........................................                                [100%]
-41 passed in 0.5s
+.........................................................                [100%]
+57 passed in 0.5s
 ```
 
 What the tests actually check (not just "it runs"):
@@ -133,6 +179,13 @@ What the tests actually check (not just "it runs"):
 * **API** (`tests/test_api.py`): the example project round-trips through
   import → adjust over real HTTP, and a malformed import / an
   under-determined network both come back as reported errors, not 500s.
+* **Traverse shorthand & closure** (`tests/test_traverse.py`): D-M-S angle
+  parsing; a hand-checkable square loop and straight link traverse, each
+  with a deliberately-introduced blunder the misclosure check must
+  reproduce exactly; the expanded points/observations feed the real
+  adjustment engine and converge; and the shorthand's own error cases
+  (missing backsight, missing precision, conflicting coordinates, an
+  unresolvable first station, angle/distance on the last row).
 
 No comparison against Star*Net or any other existing adjustment package
 has been performed; none is claimed.
@@ -177,6 +230,10 @@ has been performed; none is claimed.
   pan and zoom.
 * Export of adjusted coordinates (CSV) and the full text adjustment
   report.
+* **Traverse shorthand entry**: one row per station instead of one row per
+  observation, with automatic approximate-coordinate computation and D-M-S
+  angle input, plus a raw (pre-least-squares) loop/link closure check —
+  see "Traverse shorthand entry & raw closure check" above.
 * A plain-text report (`engine/report.py`) that never describes a
   non-converged or datum-deficient run as "adjusted coordinates".
 

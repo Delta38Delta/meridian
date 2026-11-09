@@ -22,7 +22,8 @@ from engine.adjustment import AdjustmentEngine
 from engine.io_csv import NetworkValidationError, build_network, parse_observations_csv, parse_points_csv
 from engine.model import AngleUnit, Network, Observation, ObservationType, Point, PointKind
 from engine.report import generate_report
-from .schemas import AdjustRequest, CsvImportRequest, NetworkIn
+from engine.traverse import compute_loop_closure, expand_traverse
+from .schemas import AdjustRequest, CsvImportRequest, NetworkIn, TraverseRequest
 
 app = FastAPI(title="Meridian Network Adjustment API", version="0.1.0")
 
@@ -32,6 +33,18 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def no_browser_cache(request, call_next):
+    """Without this, browsers may serve a stale frontend/app.js or index.html
+    straight from disk cache after a `git pull` update (no cache-busting
+    build step here to force a new URL) -- forcing revalidation on every
+    request is cheap (StaticFiles still answers with 304s when unchanged)
+    and avoids a confusing "I updated but nothing changed" report."""
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-cache"
+    return response
 
 EXAMPLES_DIR = pathlib.Path(__file__).resolve().parents[1] / "examples"
 
@@ -53,13 +66,17 @@ def to_jsonable(obj: Any) -> Any:
     return obj
 
 
-def _network_from_schema(net_in: NetworkIn) -> Network:
-    points = [
+def _points_from_schema(points_in: list) -> list[Point]:
+    return [
         Point(id=p.id, easting=p.easting, northing=p.northing,
               kind=PointKind.FIXED if p.kind == "fixed" else PointKind.FREE,
               description=p.description, std_dev=p.std_dev)
-        for p in net_in.points
+        for p in points_in
     ]
+
+
+def _network_from_schema(net_in: NetworkIn) -> Network:
+    points = _points_from_schema(net_in.points)
     observations = [
         Observation(
             id=o.id, obs_type=ObservationType(o.obs_type),
@@ -109,6 +126,39 @@ def adjust(req: AdjustRequest) -> dict:
     result = engine.run()
     report_text = generate_report(network, result)
     return {"result": to_jsonable(result), "report": report_text}
+
+
+@app.post("/api/traverse/expand")
+def traverse_expand(req: TraverseRequest) -> dict:
+    """Expands a traverse-shorthand CSV (engine/traverse.py) into the new
+    points/observations to add to the project -- NOT a new network; the
+    caller merges these into its existing points/observations and runs the
+    ordinary /api/adjust exactly as if they'd been typed in by hand."""
+    existing = _points_from_schema(req.existing_points)
+    try:
+        new_points, new_observations, errors = expand_traverse(existing, req.traverse_csv)
+    except NetworkValidationError as exc:
+        raise HTTPException(status_code=422, detail={"errors": exc.errors}) from exc
+    if errors:
+        raise HTTPException(status_code=422, detail={"errors": errors})
+    return {
+        "new_points": [to_jsonable(p) for p in new_points],
+        "new_observations": [to_jsonable(o) for o in new_observations],
+    }
+
+
+@app.post("/api/traverse/closure")
+def traverse_closure(req: TraverseRequest) -> dict:
+    """Raw (pre-least-squares) linear misclosure check for a traverse-shorthand
+    CSV -- the classic hand/field check, not a substitute for /api/adjust."""
+    existing = _points_from_schema(req.existing_points)
+    try:
+        closure, errors = compute_loop_closure(existing, req.traverse_csv)
+    except NetworkValidationError as exc:
+        raise HTTPException(status_code=422, detail={"errors": exc.errors}) from exc
+    if errors:
+        raise HTTPException(status_code=422, detail={"errors": errors})
+    return {"closure": to_jsonable(closure)}
 
 
 @app.get("/api/example")

@@ -57,3 +57,12 @@ class AdjustRequest(BaseModel):
 class CsvImportRequest(BaseModel):
     points_csv: str
     observations_csv: str
+
+
+class TraverseRequest(BaseModel):
+    """Input for the traverse-shorthand endpoints (see engine/traverse.py).
+    `existing_points` is the project's current point list -- used to resolve
+    backsight/control references and to decide which stations are already
+    known vs. need a new free point created for them."""
+    existing_points: list[PointIn] = []
+    traverse_csv: str
