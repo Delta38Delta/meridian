@@ -115,9 +115,9 @@ def main() -> None:
     out_dir.mkdir(exist_ok=True)
 
     with (out_dir / "sample_points.csv").open("w") as f:
-        f.write("id,easting,northing,kind,description\n")
+        f.write("id,northing,easting,elevation,description,kind\n")  # PNEZD column order
         for pid, e, n, kind, desc in rows_points:
-            f.write(f"{pid},{e:.4f},{n:.4f},{kind},{desc}\n")
+            f.write(f"{pid},{n:.4f},{e:.4f},,{desc},{kind}\n")  # no elevation in this 2D example
 
     with (out_dir / "sample_observations.csv").open("w") as f:
         f.write("id,obs_type,from_point,to_point,at_point,value,std_dev,std_dev_unit,note\n")

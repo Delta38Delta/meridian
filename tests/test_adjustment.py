@@ -483,3 +483,28 @@ def test_std_dev_on_a_free_point_is_rejected():
 def test_non_positive_std_dev_on_a_fixed_point_is_rejected():
     with pytest.raises(ValueError, match="std_dev must be > 0"):
         Point("A", 0.0, 0.0, PointKind.FIXED, std_dev=0.0)
+
+
+def test_elevation_is_stored_but_has_no_effect_on_the_adjustment():
+    # Same resection network as the hand-verified test above, once with an
+    # elevation on every point and once without -- results must be
+    # bit-for-bit identical, since the engine is 2D horizontal only and
+    # elevation is accepted purely as passthrough metadata (PNEZD interop).
+    def build(with_elevation: bool) -> AdjustmentEngine:
+        net = Network()
+        net.add_point(Point("A", 0.0, 0.0, PointKind.FIXED, elevation=315.2 if with_elevation else None))
+        net.add_point(Point("B", 100.0, 0.0, PointKind.FIXED, elevation=312.8 if with_elevation else None))
+        net.add_point(Point("P", 35.0, 20.0, PointKind.FREE, elevation=320.0 if with_elevation else None))
+        net.add_observation(dist_obs("d_AP", "A", "P", 50.0))
+        net.add_observation(dist_obs("d_BP", "B", "P", 30.0 * math.sqrt(5)))
+        return AdjustmentEngine(net)
+
+    with_z = build(True).run()
+    without_z = build(False).run()
+
+    assert with_z.points["P"].easting == pytest.approx(without_z.points["P"].easting, abs=1e-12)
+    assert with_z.points["P"].northing == pytest.approx(without_z.points["P"].northing, abs=1e-12)
+    assert with_z.iterations == without_z.iterations
+    # The elevation given at construction is untouched -- the engine never
+    # reads or writes it.
+    assert Point("Z", 0.0, 0.0, elevation=99.9).elevation == 99.9

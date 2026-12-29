@@ -4,3 +4,8 @@ __pycache__/
 .pytest_cache/
 *.egg-info/
 .DS_Store
+
+# PyInstaller build output for the Mac app (see scripts/build_mac_app.sh) --
+# regenerated locally, not something to commit.
+/build/
+/dist/

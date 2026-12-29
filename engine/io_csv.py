@@ -9,14 +9,30 @@ principle of never silently inventing inputs.
 
 Expected CSV schemas:
 
-points.csv columns: id, easting, northing, kind, description, std_dev
-  - kind: "fixed" or "free" (case-insensitive)
+points.csv columns:
+  id, northing, easting, elevation, description, kind, std_dev, elevation_kind, elevation_std_dev
+  - Column order follows the standard survey PNEZD convention (Point,
+    Northing, Easting, Elevation, Description), with Meridian's own
+    fields appended after it.
+  - elevation: optional. Required if elevation_kind=fixed (see below);
+    otherwise just stored for interop with real-world point files (which
+    commonly carry a Z) without being read by anything. Leave blank if you
+    don't have one.
+  - kind: "fixed" or "free" (case-insensitive) -- HORIZONTAL control status,
+    read by the 2D adjustment (engine/adjustment.py).
   - std_dev: optional, in the project's linear unit. Only meaningful when
     kind=fixed: absent/blank means this control point is held exactly (the
     original v1 behavior); a positive value makes it a CONSTRAINED fixed
     point -- its coordinates become adjustable, pulled back toward the
     given value with weight 1/std_dev^2, and its own uncertainty feeds the
     adjustment's statistics. Setting it on a kind=free row is an error.
+  - elevation_kind: optional, "fixed" or "free" (case-insensitive). VERTICAL
+    control status, read ONLY by the separate 1D leveling adjustment
+    (engine/leveling.py) -- entirely independent of `kind` above. Blank
+    (the default): this point does not participate in any leveling
+    adjustment at all.
+  - elevation_std_dev: optional, in the project's linear unit. Same
+    constrained-control meaning as std_dev, but for elevation_kind=fixed.
 
 observations.csv columns:
   id, obs_type, from_point, to_point, at_point, value, std_dev, std_dev_unit, note, enabled
@@ -29,6 +45,16 @@ observations.csv columns:
     or blank. A row with enabled=false is kept exactly as given and shown
     in all outputs, but excluded from the adjustment -- the equivalent of
     a temporary "unused" toggle rather than deleting the row.
+
+level_observations.csv columns: id, from_point, to_point, value, std_dev, note, enabled
+  - For the separate 1D leveling adjustment (engine/leveling.py), not the
+    2D horizontal one above. value = elevation(to_point) -
+    elevation(from_point), a REDUCED differential-leveling height
+    difference (see LevelObservation's docstring) -- in the project's
+    linear unit, with std_dev in the same unit (no std_dev_unit column:
+    there is no angular quantity here). from_point/to_point must each
+    have elevation_kind set (fixed or free) in points.csv. enabled behaves
+    exactly as in observations.csv above.
 """
 
 from __future__ import annotations
@@ -37,12 +63,17 @@ import csv
 import io
 from dataclasses import dataclass, field
 
+from .leveling import LevelNetwork, LevelObservation
 from .model import AngleUnit, Network, Observation, ObservationType, Point, PointKind
 
-POINTS_FIELDS = ["id", "easting", "northing", "kind", "description", "std_dev"]
+POINTS_FIELDS = [
+    "id", "northing", "easting", "elevation", "description", "kind", "std_dev",
+    "elevation_kind", "elevation_std_dev",
+]
 OBSERVATIONS_FIELDS = [
     "id", "obs_type", "from_point", "to_point", "at_point", "value", "std_dev", "std_dev_unit", "note", "enabled",
 ]
+LEVEL_OBSERVATIONS_FIELDS = ["id", "from_point", "to_point", "value", "std_dev", "note", "enabled"]
 
 _TRUE_VALUES = {"true", "1", "yes", "y"}
 _FALSE_VALUES = {"false", "0", "no", "n"}
@@ -58,14 +89,36 @@ def _get(row: dict, key: str) -> str:
     return (row.get(key) or "").strip()
 
 
+def _get_any(row: dict, *keys: str) -> str:
+    """Like _get, but tries each key in turn and returns the first non-blank
+    match -- for the small set of columns real-world exports commonly spell
+    differently (e.g. "descrip" for "description")."""
+    for key in keys:
+        value = _get(row, key)
+        if value:
+            return value
+    return ""
+
+
+def _case_insensitive_reader(text: str) -> csv.DictReader:
+    """A DictReader whose column names are matched case-insensitively --
+    real-world point/observation exports routinely use Title Case or ALL
+    CAPS headers (e.g. "ID,Northing,Easting"), not the lowercase names
+    documented above, and there's no data-quality reason to reject that."""
+    reader = csv.DictReader(io.StringIO(text))
+    reader.fieldnames = [f.strip().lower() for f in (reader.fieldnames or [])]
+    return reader
+
+
 def parse_points_csv(text: str) -> tuple[list[Point], list[str]]:
     errors: list[str] = []
     points: list[Point] = []
     seen_ids: set[str] = set()
-    reader = csv.DictReader(io.StringIO(text))
-    missing = [f for f in ("id", "easting", "northing") if f not in (reader.fieldnames or [])]
+    reader = _case_insensitive_reader(text)
+    missing = [f for f in ("id", "northing", "easting") if f not in (reader.fieldnames or [])]
     if missing:
         raise NetworkValidationError([f"points.csv is missing required column(s): {missing}"])
+    has_elevation_col = "elevation" in (reader.fieldnames or [])
 
     for line_no, row in enumerate(reader, start=2):  # header is line 1
         pid = _get(row, "id")
@@ -78,15 +131,25 @@ def parse_points_csv(text: str) -> tuple[list[Point], list[str]]:
         seen_ids.add(pid)
 
         try:
-            easting = float(_get(row, "easting"))
-        except ValueError:
-            errors.append(f"points.csv line {line_no} ({pid}): easting is not a number")
-            continue
-        try:
             northing = float(_get(row, "northing"))
         except ValueError:
             errors.append(f"points.csv line {line_no} ({pid}): northing is not a number")
             continue
+        try:
+            easting = float(_get(row, "easting"))
+        except ValueError:
+            errors.append(f"points.csv line {line_no} ({pid}): easting is not a number")
+            continue
+
+        elevation: float | None = None
+        if has_elevation_col:
+            elevation_raw = _get(row, "elevation")
+            if elevation_raw:
+                try:
+                    elevation = float(elevation_raw)
+                except ValueError:
+                    errors.append(f"points.csv line {line_no} ({pid}): elevation is not a number")
+                    continue
 
         kind_raw = _get(row, "kind").lower() or "free"
         if kind_raw not in ("fixed", "free"):
@@ -112,10 +175,49 @@ def parse_points_csv(text: str) -> tuple[list[Point], list[str]]:
                 )
                 continue
 
+        elevation_kind_raw = _get(row, "elevation_kind").lower()
+        elevation_kind: PointKind | None = None
+        if elevation_kind_raw:
+            if elevation_kind_raw not in ("fixed", "free"):
+                errors.append(
+                    f"points.csv line {line_no} ({pid}): elevation_kind must be 'fixed' or 'free', "
+                    f"got '{elevation_kind_raw}'"
+                )
+                continue
+            elevation_kind = PointKind.FIXED if elevation_kind_raw == "fixed" else PointKind.FREE
+            if elevation_kind == PointKind.FIXED and elevation is None:
+                errors.append(
+                    f"points.csv line {line_no} ({pid}): elevation_kind=fixed (a benchmark) requires "
+                    "an elevation value"
+                )
+                continue
+
+        elevation_std_dev_raw = _get(row, "elevation_std_dev")
+        elevation_std_dev: float | None = None
+        if elevation_std_dev_raw:
+            try:
+                elevation_std_dev = float(elevation_std_dev_raw)
+            except ValueError:
+                errors.append(f"points.csv line {line_no} ({pid}): elevation_std_dev is not a number")
+                continue
+            if elevation_std_dev <= 0:
+                errors.append(
+                    f"points.csv line {line_no} ({pid}): elevation_std_dev must be > 0, got {elevation_std_dev}"
+                )
+                continue
+            if elevation_kind != PointKind.FIXED:
+                errors.append(
+                    f"points.csv line {line_no} ({pid}): elevation_std_dev is only meaningful for "
+                    f"elevation_kind=fixed (constrained benchmark); got elevation_kind="
+                    f"'{elevation_kind_raw or '(blank)'}'"
+                )
+                continue
+
         points.append(
             Point(
                 id=pid, easting=easting, northing=northing, kind=kind,
-                description=_get(row, "description"), std_dev=std_dev,
+                description=_get_any(row, "description", "descrip", "desc"), std_dev=std_dev,
+                elevation=elevation, elevation_kind=elevation_kind, elevation_std_dev=elevation_std_dev,
             )
         )
 
@@ -128,7 +230,7 @@ def parse_observations_csv(text: str) -> tuple[list[Observation], list[str]]:
     errors: list[str] = []
     observations: list[Observation] = []
     seen_ids: set[str] = set()
-    reader = csv.DictReader(io.StringIO(text))
+    reader = _case_insensitive_reader(text)
     required = ["id", "obs_type", "from_point", "to_point", "value", "std_dev"]
     missing = [f for f in required if f not in (reader.fieldnames or [])]
     if missing:
@@ -213,6 +315,95 @@ def parse_observations_csv(text: str) -> tuple[list[Observation], list[str]]:
     return observations, []
 
 
+def parse_level_observations_csv(text: str) -> tuple[list[LevelObservation], list[str]]:
+    errors: list[str] = []
+    observations: list[LevelObservation] = []
+    seen_ids: set[str] = set()
+    reader = _case_insensitive_reader(text)
+    required = ["id", "from_point", "to_point", "value", "std_dev"]
+    missing = [f for f in required if f not in (reader.fieldnames or [])]
+    if missing:
+        raise NetworkValidationError([f"level_observations.csv is missing required column(s): {missing}"])
+
+    for line_no, row in enumerate(reader, start=2):
+        oid = _get(row, "id")
+        if not oid:
+            errors.append(f"level_observations.csv line {line_no}: empty id")
+            continue
+        if oid in seen_ids:
+            errors.append(f"level_observations.csv line {line_no}: duplicate observation id '{oid}'")
+            continue
+        seen_ids.add(oid)
+
+        from_point = _get(row, "from_point")
+        to_point = _get(row, "to_point")
+        if not from_point or not to_point:
+            errors.append(f"level_observations.csv line {line_no} ({oid}): from_point/to_point are required")
+            continue
+
+        try:
+            value = float(_get(row, "value"))
+        except ValueError:
+            errors.append(f"level_observations.csv line {line_no} ({oid}): value is not a number")
+            continue
+        try:
+            std_dev = float(_get(row, "std_dev"))
+        except ValueError:
+            errors.append(f"level_observations.csv line {line_no} ({oid}): std_dev is not a number")
+            continue
+        if std_dev <= 0:
+            errors.append(f"level_observations.csv line {line_no} ({oid}): std_dev must be > 0, got {std_dev}")
+            continue
+
+        enabled_raw = _get(row, "enabled").lower()
+        if not enabled_raw or enabled_raw in _TRUE_VALUES:
+            enabled = True
+        elif enabled_raw in _FALSE_VALUES:
+            enabled = False
+        else:
+            errors.append(
+                f"level_observations.csv line {line_no} ({oid}): enabled must be true/false, got '{enabled_raw}'"
+            )
+            continue
+
+        try:
+            observations.append(
+                LevelObservation(
+                    id=oid, from_point=from_point, to_point=to_point,
+                    value=value, std_dev=std_dev, note=_get(row, "note"), enabled=enabled,
+                )
+            )
+        except ValueError as exc:
+            errors.append(f"level_observations.csv line {line_no} ({oid}): {exc}")
+
+    if errors:
+        raise NetworkValidationError(errors)
+    return observations, []
+
+
+def build_level_network(points: list[Point], observations: list[LevelObservation]) -> LevelNetwork:
+    """Like build_network, but for the separate 1D leveling adjustment: only
+    points with elevation_kind set (fixed/free) participate, and there is no
+    "must have a fixed point" check here -- LevelAdjustmentEngine.run()
+    already reports NO_FREE_POINTS/INSUFFICIENT_OBSERVATIONS/DISCONNECTED_NETWORK
+    itself, so this stays a thin assembly step, not a duplicate validator."""
+    errors: list[str] = []
+    network = LevelNetwork()
+    for p in points:
+        if p.elevation_kind is not None:
+            network.points[p.id] = p
+
+    for o in observations:
+        try:
+            network.add_observation(o)
+        except ValueError as exc:
+            errors.append(str(exc))
+
+    if errors:
+        raise NetworkValidationError(errors)
+    return network
+
+
 def build_network(points: list[Point], observations: list[Observation]) -> Network:
     """Assembles a Network from already-parsed rows, validating
     cross-references (observations referring to unknown points) and
@@ -239,6 +430,111 @@ def build_network(points: list[Point], observations: list[Observation]) -> Netwo
     return network
 
 
+def merge_import(
+    existing_points: list[Point],
+    existing_observations: list[Observation],
+    points_csv_text: str,
+    observations_csv_text: str,
+) -> tuple[list[Point], list[Observation], list[str]]:
+    """Parses an optional points.csv and/or observations.csv -- either may be
+    blank, but not both -- and merges the result against a project's current
+    points/observations (from the editable tables, not necessarily a prior
+    CSV import). Returns only the NEW points/observations to add; the caller
+    already has the rest.
+
+    A point id that already exists is skipped (already known) if the file
+    agrees with its coordinates, or reported as a conflict if it doesn't --
+    the same rule the traverse shorthand importer uses when a row reuses an
+    existing station id (see expand_traverse). This lets a real-world point
+    file that includes previously-established control alongside new points
+    be imported as-is, without having to strip the already-known rows out
+    first. New observations are checked against the full resulting point set
+    (existing points plus whatever this call just added), so a dangling
+    reference is caught here rather than only at adjustment time.
+    """
+    if not points_csv_text.strip() and not observations_csv_text.strip():
+        raise NetworkValidationError(["Nothing to import -- provide a points CSV, an observations CSV, or both."])
+
+    errors: list[str] = []
+    known_points: dict[str, Point] = {p.id: p for p in existing_points}
+    known_obs_ids: set[str] = {o.id for o in existing_observations}
+
+    new_points: list[Point] = []
+    if points_csv_text.strip():
+        parsed_points, _ = parse_points_csv(points_csv_text)
+        for p in parsed_points:
+            prior = known_points.get(p.id)
+            if prior is None:
+                new_points.append(p)
+                known_points[p.id] = p
+            elif abs(p.easting - prior.easting) > 1e-6 or abs(p.northing - prior.northing) > 1e-6:
+                errors.append(
+                    f"points.csv: point '{p.id}' already exists at ({prior.easting}, {prior.northing}) but this "
+                    f"file gives ({p.easting}, {p.northing}) -- remove it from the file or update the existing "
+                    "point directly"
+                )
+            # else: same id, same coordinates -- already known, not re-added, not a conflict.
+
+    new_observations: list[Observation] = []
+    if observations_csv_text.strip():
+        parsed_obs, _ = parse_observations_csv(observations_csv_text)
+        for o in parsed_obs:
+            if o.id in known_obs_ids:
+                errors.append(f"observations.csv: observation id '{o.id}' already exists in the project")
+                continue
+            referenced = [o.from_point, o.to_point] + ([o.at_point] if o.at_point else [])
+            for pid in referenced:
+                if pid not in known_points:
+                    errors.append(f"observations.csv ({o.id}): references unknown point id '{pid}'")
+            new_observations.append(o)
+            known_obs_ids.add(o.id)
+
+    if errors:
+        raise NetworkValidationError(errors)
+    return new_points, new_observations, []
+
+
+def merge_level_import(
+    existing_points: list[Point],
+    existing_level_observations: list[LevelObservation],
+    level_observations_csv_text: str,
+) -> tuple[list[LevelObservation], list[str]]:
+    """Like merge_import, but for the separate leveling adjustment: there is
+    no points-file half here -- leveling observations always reference
+    points that already exist in the project's (shared) points list, with
+    elevation_kind already set on them via the Points table or points.csv
+    (see merge_import/parse_points_csv). Returns only the NEW level
+    observations to add."""
+    if not level_observations_csv_text.strip():
+        raise NetworkValidationError(["Nothing to import -- provide a level observations CSV."])
+
+    errors: list[str] = []
+    known_points: dict[str, Point] = {p.id: p for p in existing_points}
+    known_obs_ids: set[str] = {o.id for o in existing_level_observations}
+
+    new_observations: list[LevelObservation] = []
+    parsed_obs, _ = parse_level_observations_csv(level_observations_csv_text)
+    for o in parsed_obs:
+        if o.id in known_obs_ids:
+            errors.append(f"level_observations.csv: observation id '{o.id}' already exists in the project")
+            continue
+        for pid in (o.from_point, o.to_point):
+            point = known_points.get(pid)
+            if point is None:
+                errors.append(f"level_observations.csv ({o.id}): references unknown point id '{pid}'")
+            elif point.elevation_kind is None:
+                errors.append(
+                    f"level_observations.csv ({o.id}): point '{pid}' has no elevation_kind set "
+                    "(fixed/free) -- it is not part of a leveling network"
+                )
+        new_observations.append(o)
+        known_obs_ids.add(o.id)
+
+    if errors:
+        raise NetworkValidationError(errors)
+    return new_observations, []
+
+
 def points_to_csv(network: Network, adjusted_coords: dict[str, tuple[float, float]] | None = None) -> str:
     buf = io.StringIO()
     writer = csv.DictWriter(buf, fieldnames=POINTS_FIELDS)
@@ -246,8 +542,11 @@ def points_to_csv(network: Network, adjusted_coords: dict[str, tuple[float, floa
     for pid, p in sorted(network.points.items()):
         e, n = adjusted_coords.get(pid, (p.easting, p.northing)) if adjusted_coords else (p.easting, p.northing)
         writer.writerow({
-            "id": pid, "easting": e, "northing": n,
-            "kind": p.kind.value, "description": p.description,
+            "id": pid, "northing": n, "easting": e,
+            "elevation": p.elevation if p.elevation is not None else "",
+            "description": p.description, "kind": p.kind.value,
             "std_dev": p.std_dev if p.std_dev is not None else "",
+            "elevation_kind": p.elevation_kind.value if p.elevation_kind is not None else "",
+            "elevation_std_dev": p.elevation_std_dev if p.elevation_std_dev is not None else "",
         })
     return buf.getvalue()

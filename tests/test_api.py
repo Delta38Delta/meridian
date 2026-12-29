@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 
 from api.main import app
@@ -18,9 +19,10 @@ def test_example_round_trips_through_import_and_adjust():
         json={"points_csv": example["points_csv"], "observations_csv": example["observations_csv"]},
     )
     assert imported.status_code == 200
-    net = imported.json()
-    assert len(net["points"]) == 5
-    assert len(net["observations"]) == 18
+    imported_body = imported.json()
+    assert len(imported_body["new_points"]) == 5
+    assert len(imported_body["new_observations"]) == 18
+    net = {"points": imported_body["new_points"], "observations": imported_body["new_observations"]}
 
     resp = client.post("/api/adjust", json={"network": net})
     assert resp.status_code == 200
@@ -44,6 +46,40 @@ def test_invalid_csv_returns_422_with_errors():
     assert resp.json()["detail"]["errors"]
 
 
+def test_pnezd_points_csv_with_elevation_imports_and_adjusts():
+    points_csv = (
+        "id,northing,easting,elevation,description,kind\n"
+        "A,0,0,315.2,control monument,fixed\n"
+        "B,0,100,312.8,control monument,fixed\n"
+        "P,20,35,320.0,traverse point,free\n"
+    )
+    observations_csv = (
+        "id,obs_type,from_point,to_point,at_point,value,std_dev,std_dev_unit,note\n"
+        "d_AP,distance,A,P,,50.0,0.01,,\n"
+        "d_BP,distance,B,P,,67.0820393249937,0.01,,\n"
+    )
+    imported = client.post(
+        "/api/network/import",
+        json={"points_csv": points_csv, "observations_csv": observations_csv},
+    )
+    assert imported.status_code == 200
+    imported_body = imported.json()
+    by_id = {p["id"]: p for p in imported_body["new_points"]}
+    assert by_id["A"]["northing"] == 0
+    assert by_id["A"]["easting"] == 0
+    assert by_id["A"]["elevation"] == 315.2
+    assert by_id["P"]["elevation"] == 320.0
+    net = {"points": imported_body["new_points"], "observations": imported_body["new_observations"]}
+
+    resp = client.post("/api/adjust", json={"network": net})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["result"]["status"] == "converged"
+    p = body["result"]["points"]["P"]
+    assert p["easting"] == pytest.approx(40.0, abs=1e-6)
+    assert p["northing"] == pytest.approx(30.0, abs=1e-6)
+
+
 def test_adjust_insufficient_observations_reported_not_crashed():
     net = {
         "points": [
@@ -59,3 +95,115 @@ def test_adjust_insufficient_observations_reported_not_crashed():
     body = resp.json()
     assert body["result"]["status"] == "insufficient_observations"
     assert body["result"]["is_valid"] is False
+
+
+def test_points_only_csv_then_observations_added_separately_then_adjusted():
+    # The real-world workflow this import endpoint exists for: a plain
+    # coordinate file (PNEZD, no measurements in it) imported on its own,
+    # then the actual field observations added in a second import, then an
+    # adjustment run against the combined result.
+    points_csv = (
+        "id,northing,easting,elevation,description,kind\n"
+        "A,0,0,,control monument,fixed\n"
+        "B,0,100,,control monument,fixed\n"
+        "P,20,35,,traverse point,free\n"
+    )
+    points_only = client.post("/api/network/import", json={"points_csv": points_csv})
+    assert points_only.status_code == 200
+    points_body = points_only.json()
+    assert {p["id"] for p in points_body["new_points"]} == {"A", "B", "P"}
+    assert points_body["new_observations"] == []
+
+    observations_csv = (
+        "id,obs_type,from_point,to_point,at_point,value,std_dev,std_dev_unit,note\n"
+        "d_AP,distance,A,P,,50.0,0.01,,\n"
+        "d_BP,distance,B,P,,67.0820393249937,0.01,,\n"
+    )
+    obs_only = client.post(
+        "/api/network/import",
+        json={"existing_points": points_body["new_points"], "observations_csv": observations_csv},
+    )
+    assert obs_only.status_code == 200
+    obs_body = obs_only.json()
+    assert {o["id"] for o in obs_body["new_observations"]} == {"d_AP", "d_BP"}
+
+    net = {"points": points_body["new_points"], "observations": obs_body["new_observations"]}
+    resp = client.post("/api/adjust", json={"network": net})
+    assert resp.status_code == 200
+    assert resp.json()["result"]["status"] == "converged"
+
+
+def test_import_rejects_when_neither_csv_given():
+    resp = client.post("/api/network/import", json={})
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["errors"]
+
+
+def test_point_validation_error_is_a_clean_422_not_a_500():
+    # Point(std_dev=1.0, kind="free") raises ValueError from the engine's
+    # own __post_init__ -- this must surface as a 422 with the message, not
+    # an unhandled 500.
+    net = {
+        "points": [{"id": "A", "easting": 0, "northing": 0, "kind": "free", "std_dev": 1.0}],
+        "observations": [],
+    }
+    resp = client.post("/api/adjust", json={"network": net})
+    assert resp.status_code == 422
+    assert "std_dev is only meaningful" in resp.json()["detail"]["errors"][0]
+
+
+def test_level_adjust_end_to_end():
+    net = {
+        "points": [
+            {"id": "A", "easting": 0, "northing": 0, "elevation": 100.0, "elevation_kind": "fixed"},
+            {"id": "B", "easting": 0, "northing": 0, "elevation": 106.0, "elevation_kind": "fixed"},
+            {"id": "P", "easting": 0, "northing": 0, "elevation_kind": "free"},
+        ],
+        "observations": [
+            {"id": "d_AP", "from_point": "A", "to_point": "P", "value": 2.01, "std_dev": 0.01},
+            {"id": "d_PB", "from_point": "P", "to_point": "B", "value": 3.98, "std_dev": 0.01},
+        ],
+    }
+    resp = client.post("/api/level_adjust", json={"network": net})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["result"]["status"] == "converged"
+    assert body["result"]["points"]["P"]["elevation"] == pytest.approx(102.015, abs=1e-9)
+    assert "Leveling Network Adjustment Report" in body["report"]
+
+
+def test_level_network_import_then_adjust():
+    points = [
+        {"id": "A", "easting": 0, "northing": 0, "elevation": 100.0, "elevation_kind": "fixed"},
+        {"id": "P", "easting": 0, "northing": 0, "elevation_kind": "free"},
+    ]
+    level_obs_csv = "id,from_point,to_point,value,std_dev\nd1,A,P,2.0,0.01\n"
+    resp = client.post(
+        "/api/level_network/import",
+        json={"existing_points": points, "level_observations_csv": level_obs_csv},
+    )
+    assert resp.status_code == 200
+    new_obs = resp.json()["new_level_observations"]
+    assert {o["id"] for o in new_obs} == {"d1"}
+
+    adjust_resp = client.post(
+        "/api/level_adjust", json={"network": {"points": points, "observations": new_obs}}
+    )
+    assert adjust_resp.status_code == 200
+    result = adjust_resp.json()["result"]
+    assert result["status"] == "converged"  # 1 observation for 1 unknown -> dof 0, sufficient
+    assert result["points"]["P"]["elevation"] == pytest.approx(102.0, abs=1e-9)
+
+
+def test_level_network_import_rejects_point_without_elevation_kind():
+    points = [
+        {"id": "A", "easting": 0, "northing": 0, "elevation": 100.0, "elevation_kind": "fixed"},
+        {"id": "P", "easting": 0, "northing": 0},  # no elevation_kind
+    ]
+    level_obs_csv = "id,from_point,to_point,value,std_dev\nd1,A,P,2.0,0.01\n"
+    resp = client.post(
+        "/api/level_network/import",
+        json={"existing_points": points, "level_observations_csv": level_obs_csv},
+    )
+    assert resp.status_code == 422
+    assert "not part of a leveling network" in resp.json()["detail"]["errors"][0]

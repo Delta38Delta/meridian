@@ -23,18 +23,31 @@
         <p class="tagline">Weighted least-squares survey network adjustment</p>
       </div>
     </div>
-    <div class="topbar-note">2D horizontal adjustment &middot; v1</div>
+    <div class="topbar-note">2D horizontal adjustment, separate 1D leveling &middot; v1</div>
   </header>
 
   <main class="layout">
     <section class="panel" id="importPanel">
       <h2>1. Import a network</h2>
       <p class="hint">
-        Points CSV columns: <code>id,easting,northing,kind,description,std_dev</code> (kind = fixed/free;
-        <code>std_dev</code> is optional and only meaningful when kind=fixed &mdash; leave it blank to hold that
-        control point exactly, as before, or give it a positive value to make it a <em>constrained</em> control
-        point: its coordinates become adjustable, pulled back toward the given value with that weight, and its
-        own uncertainty feeds the adjustment's statistics).
+        Give either file, or both &mdash; whatever you import is <strong>added</strong> to the network already in
+        the tables below (a point id already present is skipped if it agrees, or flagged if it conflicts), so a
+        points-only file (e.g. a real-world PNEZD export with no field measurements in it) can be brought in on its
+        own; add the distance/angle observations to adjust it against afterward, by hand or via a later import.
+        Column names are matched case-insensitively (<code>ID</code>/<code>Northing</code>/<code>EASTING</code> all
+        work), and <code>descrip</code>/<code>desc</code> are accepted in place of <code>description</code> &mdash;
+        common in real data-collector exports.
+        Points CSV columns:
+        <code>id,northing,easting,elevation,description,kind,std_dev,elevation_kind,elevation_std_dev</code>
+        (PNEZD column order, with Meridian's own fields appended; <code>elevation</code> is optional &mdash;
+        required if <code>elevation_kind</code>=fixed, otherwise just stored for interop with real point files;
+        kind = fixed/free (HORIZONTAL control, read by this 2D adjustment); <code>std_dev</code> is optional and
+        only meaningful when kind=fixed &mdash; leave it blank to hold that control point exactly, as before, or
+        give it a positive value to make it a <em>constrained</em> control point: its coordinates become
+        adjustable, pulled back toward the given value with that weight, and its own uncertainty feeds the
+        adjustment's statistics. <code>elevation_kind</code>/<code>elevation_std_dev</code> are the same idea but
+        for VERTICAL control, entirely independent of kind/std_dev, and read only by the separate leveling
+        adjustment below &mdash; leave both blank for a point that isn't part of any leveling network).
         Observations CSV columns: <code>id,obs_type,from_point,to_point,at_point,value,std_dev,std_dev_unit,note,enabled</code>
         (obs_type = distance/azimuth/angle; distances are horizontal grid distances in your project's linear unit &mdash;
         this tool does not reduce slope or ground distances for you; <code>enabled</code> is optional, defaults to true
@@ -85,7 +98,13 @@
       <div class="table-wrap">
         <table id="pointsTable">
           <thead>
-            <tr><th>ID</th><th>Easting</th><th>Northing</th><th>Kind</th><th title="Control std dev: only for fixed points, leave blank to hold exactly">Ctrl Std Dev</th><th>Description</th><th></th></tr>
+            <tr>
+              <th>ID</th><th>Northing</th><th>Easting</th><th>Elevation</th><th>Description</th><th>Kind</th>
+              <th title="Control std dev: only for fixed points, leave blank to hold exactly">Ctrl Std Dev</th>
+              <th title="Vertical control status for the separate leveling adjustment below -- independent of Kind. Blank: not part of any leveling network.">Elev. Kind</th>
+              <th title="Elevation control std dev: only for elevation_kind=fixed, leave blank to hold that benchmark exactly">Elev. Ctrl Std</th>
+              <th></th>
+            </tr>
           </thead>
           <tbody></tbody>
         </table>
@@ -159,6 +178,62 @@
       </div>
     </section>
 
+    <section class="panel" id="levelPanel">
+      <h2>4. Leveling network <span class="muted">(1D differential leveling &mdash; a separate adjustment from the 2D horizontal one above)</span></h2>
+      <p class="hint">
+        Points participate here only if they have an <code>Elev. Kind</code> set (fixed/free) in the Points table
+        above &mdash; add that there first. Height-difference observations go in the table below: one row per
+        leveling run, <code>value</code> = elevation(To) &minus; elevation(From), a REDUCED value (already worked
+        up from backsight/foresight field readings), in your project's linear unit, with <code>std_dev</code> in
+        the same unit. level_observations.csv columns: <code>id,from_point,to_point,value,std_dev,note,enabled</code>.
+      </p>
+      <div class="file-row">
+        <label class="file-label">Level Observations CSV
+          <input type="file" id="levelObsFile" accept=".csv" />
+        </label>
+        <button id="levelImportBtn" class="btn btn-primary">Import CSV</button>
+      </div>
+      <div id="levelImportErrors" class="errors" role="alert"></div>
+
+      <div class="table-wrap">
+        <table id="levelObsTable">
+          <thead>
+            <tr>
+              <th>ID</th><th>From</th><th>To</th><th>Value (&Delta;Elev)</th><th>Std dev</th><th>Note</th>
+              <th title="Untick to exclude this observation from the adjustment without deleting it">Use</th><th></th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <button id="addLevelObsBtn" class="btn btn-small">+ Add level observation</button>
+
+      <div class="options-row">
+        <button id="runLevelBtn" class="btn btn-primary btn-large">Run leveling adjustment</button>
+      </div>
+      <div id="levelRunErrors" class="errors" role="alert"></div>
+
+      <div id="levelResultsPanel" hidden>
+        <h3>Leveling results</h3>
+        <div id="levelStatusBanner"></div>
+        <div id="levelStatsSummary" class="stats-grid"></div>
+
+        <h4>Adjusted elevations</h4>
+        <div class="table-wrap">
+          <table id="levelResultsPointsTable"><thead></thead><tbody></tbody></table>
+        </div>
+
+        <h4>Observations &amp; residuals</h4>
+        <div class="table-wrap">
+          <table id="levelResultsObsTable"><thead></thead><tbody></tbody></table>
+        </div>
+
+        <div class="export-row">
+          <button id="exportLevelReportBtn" class="btn">Export full report (.txt)</button>
+        </div>
+      </div>
+    </section>
+
     <section class="panel" id="plotPanel">
       <h2>Network plot</h2>
       <div class="plot-controls">
@@ -177,8 +252,9 @@
   </main>
 
   <footer class="footer">
-    Meridian v1 &mdash; 2D horizontal adjustment only. Levelling, 3D, GNSS vectors, instrument/target
-    heights, distance reductions, and instrument error models are not implemented in this version.
+    Meridian v1 &mdash; 2D horizontal adjustment, plus a separate 1D differential-leveling adjustment.
+    A combined 3D adjustment, GNSS vectors, instrument/target heights, distance reductions, and
+    instrument error models are not implemented in this version.
   </footer>
 
   <script type="module" src="app.js"></script>

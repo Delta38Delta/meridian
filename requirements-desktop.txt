@@ -1,0 +1,5 @@
+# Only needed to build the double-clickable Mac app (see scripts/build_mac_app.sh).
+# Not required for normal development, testing, or running the API with uvicorn --
+# that only needs requirements.txt.
+pywebview>=6.2.1
+pyinstaller>=6.22.3

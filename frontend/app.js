@@ -3,12 +3,18 @@
 // through the render* functions so the DOM never drifts from the data.
 
 const state = {
-  points: [],        // { id, easting, northing, kind, description, std_dev }
+  points: [],        // { id, easting, northing, kind, description, std_dev, elevation, elevation_kind, elevation_std_dev }
                      // std_dev: only meaningful when kind="fixed" -- null/absent means
                      // held exactly; a positive number makes it a constrained control point.
+                     // elevation: required if elevation_kind="fixed"; otherwise just stored for reference.
+                     // elevation_kind/elevation_std_dev: VERTICAL control, for the separate leveling
+                     // adjustment below -- independent of kind/std_dev (horizontal).
   observations: [],  // { id, obs_type, from_point, to_point, at_point, value, std_dev, std_dev_unit, note }
+  levelObservations: [], // { id, from_point, to_point, value, std_dev, note, enabled } -- see engine/leveling.py
   lastResult: null,
   lastReport: "",
+  lastLevelResult: null,
+  lastLevelReport: "",
 };
 
 const $ = (id) => document.getElementById(id);
@@ -26,11 +32,16 @@ function readFileAsText(file) {
   });
 }
 
-async function importNetwork(pointsCsv, observationsCsv) {
+async function mergeImportCsv(pointsCsv, observationsCsv) {
   const resp = await fetch("/api/network/import", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ points_csv: pointsCsv, observations_csv: observationsCsv }),
+    body: JSON.stringify({
+      existing_points: existingPointsPayload(),
+      existing_observations: existingObservationsPayload(),
+      points_csv: pointsCsv,
+      observations_csv: observationsCsv,
+    }),
   });
   const body = await resp.json();
   if (!resp.ok) {
@@ -38,8 +49,8 @@ async function importNetwork(pointsCsv, observationsCsv) {
     showImportErrors(errors);
     return false;
   }
-  state.points = body.points.map((p) => ({ ...p }));
-  state.observations = body.observations.map((o) => ({ ...o }));
+  body.new_points.forEach((p) => state.points.push({ ...p }));
+  body.new_observations.forEach((o) => state.observations.push({ ...o }));
   showImportErrors([]);
   renderPointsTable();
   renderObsTable();
@@ -54,12 +65,13 @@ function showImportErrors(errors) {
 $("importBtn").addEventListener("click", async () => {
   const pf = $("pointsFile").files[0];
   const of = $("obsFile").files[0];
-  if (!pf || !of) {
-    showImportErrors(["Select both a points CSV and an observations CSV before importing."]);
+  if (!pf && !of) {
+    showImportErrors(["Select a points CSV, an observations CSV, or both before importing."]);
     return;
   }
-  const [pointsCsv, obsCsv] = await Promise.all([readFileAsText(pf), readFileAsText(of)]);
-  await importNetwork(pointsCsv, obsCsv);
+  const pointsCsv = pf ? await readFileAsText(pf) : "";
+  const obsCsv = of ? await readFileAsText(of) : "";
+  await mergeImportCsv(pointsCsv, obsCsv);
 });
 
 $("sampleBtn").addEventListener("click", async () => {
@@ -69,19 +81,30 @@ $("sampleBtn").addEventListener("click", async () => {
     return;
   }
   const { points_csv, observations_csv } = await resp.json();
-  await importNetwork(points_csv, observations_csv);
+  // "Load sample project" replaces the current network, same as before --
+  // merging into an empty one reduces to a plain load.
+  state.points = [];
+  state.observations = [];
+  await mergeImportCsv(points_csv, observations_csv);
 });
 
 $("clearBtn").addEventListener("click", () => {
   state.points = [];
   state.observations = [];
+  state.levelObservations = [];
   state.lastResult = null;
   state.lastReport = "";
+  state.lastLevelResult = null;
+  state.lastLevelReport = "";
   showImportErrors([]);
   $("runErrors").textContent = "";
   $("resultsPanel").hidden = true;
+  $("levelImportErrors").textContent = "";
+  $("levelRunErrors").textContent = "";
+  $("levelResultsPanel").hidden = true;
   renderPointsTable();
   renderObsTable();
+  renderLevelObsTable();
   renderPlot();
 });
 
@@ -94,6 +117,30 @@ function existingPointsPayload() {
     id: p.id, easting: Number(p.easting), northing: Number(p.northing),
     kind: p.kind, description: p.description || "",
     std_dev: p.kind === "fixed" && p.std_dev != null && p.std_dev !== "" ? Number(p.std_dev) : null,
+    elevation: p.elevation != null && p.elevation !== "" ? Number(p.elevation) : null,
+    elevation_kind: p.elevation_kind || null,
+    elevation_std_dev:
+      p.elevation_kind === "fixed" && p.elevation_std_dev != null && p.elevation_std_dev !== ""
+        ? Number(p.elevation_std_dev)
+        : null,
+  }));
+}
+
+function existingLevelObservationsPayload() {
+  return state.levelObservations.map((o) => ({
+    id: o.id, from_point: o.from_point, to_point: o.to_point,
+    value: Number(o.value), std_dev: Number(o.std_dev),
+    note: o.note || "", enabled: o.enabled !== false,
+  }));
+}
+
+function existingObservationsPayload() {
+  return state.observations.map((o) => ({
+    id: o.id, obs_type: o.obs_type, from_point: o.from_point, to_point: o.to_point,
+    at_point: o.obs_type === "angle" ? o.at_point : null,
+    value: Number(o.value), std_dev: Number(o.std_dev),
+    std_dev_unit: o.obs_type === "distance" ? "sec" : o.std_dev_unit, note: o.note || "",
+    enabled: o.enabled !== false,
   }));
 }
 
@@ -179,10 +226,15 @@ function renderPointsTable() {
   state.points.forEach((p, idx) => {
     const tr = document.createElement("tr");
     const isFixed = p.kind === "fixed";
+    const isElevFixed = p.elevation_kind === "fixed";
     tr.innerHTML = `
       <td><input value="${esc(p.id)}" data-f="id"/></td>
-      <td><input type="number" step="any" value="${p.easting}" data-f="easting"/></td>
       <td><input type="number" step="any" value="${p.northing}" data-f="northing"/></td>
+      <td><input type="number" step="any" value="${p.easting}" data-f="easting"/></td>
+      <td><input type="number" step="any" value="${p.elevation ?? ""}" data-f="elevation"
+            title="Elevation (Z). Required if Elev. Kind=fixed; otherwise just stored for reference, never used
+                   by the 2D adjustment." placeholder="n/a"/></td>
+      <td><input value="${esc(p.description || "")}" data-f="description"/></td>
       <td>
         <select data-f="kind">
           <option value="free" ${p.kind === "free" ? "selected" : ""}>free</option>
@@ -192,7 +244,16 @@ function renderPointsTable() {
       <td><input type="number" step="any" min="0" value="${p.std_dev ?? ""}" data-f="std_dev"
             title="Control std dev (constrained adjustment). Leave blank to hold this point exactly. Only applies to fixed points."
             placeholder="${isFixed ? "exact" : "n/a"}" ${isFixed ? "" : "disabled"}/></td>
-      <td><input value="${esc(p.description || "")}" data-f="description"/></td>
+      <td>
+        <select data-f="elevation_kind" title="Vertical control status for the separate leveling adjustment -- independent of Kind.">
+          <option value="" ${!p.elevation_kind ? "selected" : ""}>&ndash;</option>
+          <option value="free" ${p.elevation_kind === "free" ? "selected" : ""}>free</option>
+          <option value="fixed" ${p.elevation_kind === "fixed" ? "selected" : ""}>fixed</option>
+        </select>
+      </td>
+      <td><input type="number" step="any" min="0" value="${p.elevation_std_dev ?? ""}" data-f="elevation_std_dev"
+            title="Elevation control std dev. Leave blank to hold this benchmark exactly. Only applies to elevation_kind=fixed."
+            placeholder="${isElevFixed ? "exact" : "n/a"}" ${isElevFixed ? "" : "disabled"}/></td>
       <td><button class="row-delete" title="Delete point">&times;</button></td>
     `;
     tr.querySelectorAll("[data-f]").forEach((el) => {
@@ -200,13 +261,20 @@ function renderPointsTable() {
         const f = e.target.dataset.f;
         if (f === "easting" || f === "northing") {
           p[f] = parseFloat(e.target.value);
+        } else if (f === "elevation") {
+          p.elevation = e.target.value === "" ? null : parseFloat(e.target.value);
         } else if (f === "std_dev") {
           p.std_dev = e.target.value === "" ? null : parseFloat(e.target.value);
+        } else if (f === "elevation_std_dev") {
+          p.elevation_std_dev = e.target.value === "" ? null : parseFloat(e.target.value);
+        } else if (f === "elevation_kind") {
+          p.elevation_kind = e.target.value || null;
+          if (p.elevation_kind !== "fixed") p.elevation_std_dev = null; // not meaningful otherwise
         } else {
           p[f] = e.target.value;
           if (f === "kind" && p.kind !== "fixed") p.std_dev = null; // not meaningful on a free point
         }
-        if (f === "kind") renderPointsTable(); // toggle std_dev enabling
+        if (f === "kind" || f === "elevation_kind") renderPointsTable(); // toggle std_dev enabling
         renderPlot();
       });
     });
@@ -268,12 +336,210 @@ function renderObsTable() {
   });
 }
 
+// ---------------------------------------------------------------------
+// Leveling network (1D) -- separate adjustment, see engine/leveling.py
+// ---------------------------------------------------------------------
+
+function renderLevelObsTable() {
+  const tbody = $("levelObsTable").querySelector("tbody");
+  tbody.innerHTML = "";
+  state.levelObservations.forEach((o, idx) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td><input value="${esc(o.id)}" data-f="id"/></td>
+      <td><input value="${esc(o.from_point)}" data-f="from_point"/></td>
+      <td><input value="${esc(o.to_point)}" data-f="to_point"/></td>
+      <td><input type="number" step="any" value="${o.value}" data-f="value"/></td>
+      <td><input type="number" step="any" value="${o.std_dev}" data-f="std_dev"/></td>
+      <td><input value="${esc(o.note || "")}" data-f="note"/></td>
+      <td class="use-cell"><input type="checkbox" data-f="enabled" ${o.enabled === false ? "" : "checked"} title="Untick to exclude this observation from the adjustment without deleting it"/></td>
+      <td><button class="row-delete" title="Delete level observation">&times;</button></td>
+    `;
+    if (o.enabled === false) tr.classList.add("obs-disabled");
+    tr.querySelectorAll("[data-f]").forEach((el) => {
+      el.addEventListener("change", (e) => {
+        const f = e.target.dataset.f;
+        let v = e.target.value;
+        if (f === "value" || f === "std_dev") v = parseFloat(v);
+        if (f === "enabled") v = e.target.checked;
+        o[f] = v;
+        if (f === "enabled") renderLevelObsTable(); // toggle disabled styling
+      });
+    });
+    tr.querySelector(".row-delete").addEventListener("click", () => {
+      state.levelObservations.splice(idx, 1);
+      renderLevelObsTable();
+    });
+    tbody.appendChild(tr);
+  });
+}
+
+$("addLevelObsBtn").addEventListener("click", () => {
+  state.levelObservations.push({
+    id: `L${state.levelObservations.length + 1}`, from_point: "", to_point: "",
+    value: 0, std_dev: 0.01, note: "", enabled: true,
+  });
+  renderLevelObsTable();
+});
+
+function showLevelImportErrors(errors) {
+  $("levelImportErrors").textContent = errors.length
+    ? "Import failed:\n" + errors.map((e) => "  - " + e).join("\n") : "";
+}
+
+$("levelImportBtn").addEventListener("click", async () => {
+  const f = $("levelObsFile").files[0];
+  if (!f) {
+    showLevelImportErrors(["Select a level observations CSV before importing."]);
+    return;
+  }
+  const csvText = await readFileAsText(f);
+  const resp = await fetch("/api/level_network/import", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      existing_points: existingPointsPayload(),
+      existing_level_observations: existingLevelObservationsPayload(),
+      level_observations_csv: csvText,
+    }),
+  });
+  const body = await resp.json();
+  if (!resp.ok) {
+    const errors = (body.detail && body.detail.errors) || [String(body)];
+    showLevelImportErrors(errors);
+    return;
+  }
+  body.new_level_observations.forEach((o) => state.levelObservations.push({ ...o }));
+  showLevelImportErrors([]);
+  renderLevelObsTable();
+});
+
+$("runLevelBtn").addEventListener("click", runLevelAdjustment);
+
+async function runLevelAdjustment() {
+  $("levelRunErrors").textContent = "";
+  const payload = {
+    network: {
+      points: existingPointsPayload(),
+      observations: existingLevelObservationsPayload(),
+    },
+  };
+
+  let resp;
+  try {
+    resp = await fetch("/api/level_adjust", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    $("levelRunErrors").textContent = "Request failed: " + err;
+    return;
+  }
+
+  const body = await resp.json();
+  if (!resp.ok) {
+    const errors = (body.detail && body.detail.errors) || [JSON.stringify(body.detail || body)];
+    $("levelRunErrors").textContent = "Could not run leveling adjustment:\n" + errors.map((e) => "  - " + e).join("\n");
+    return;
+  }
+
+  state.lastLevelResult = body.result;
+  state.lastLevelReport = body.report;
+  renderLevelResults(body.result);
+}
+
+function renderLevelResults(result) {
+  $("levelResultsPanel").hidden = false;
+  const banner = $("levelStatusBanner");
+  banner.className = "status-banner " + (result.is_valid ? "status-converged" : "status-invalid");
+  banner.textContent = `${result.status.toUpperCase().replace(/_/g, " ")} — ${result.message}`;
+
+  const stats = [];
+  if (result.redundancy) {
+    stats.push(["Observations", result.redundancy.n_observations]);
+    stats.push(["Unknowns", result.redundancy.n_unknowns]);
+    stats.push(["Degrees of freedom", result.redundancy.degrees_of_freedom]);
+  }
+  if (result.variance_factor && result.variance_factor.applicable) {
+    stats.push(["Est. variance factor (σ₀²)", result.variance_factor.sigma0_squared.toFixed(4)]);
+  }
+  if (result.chi_square_test && result.chi_square_test.applicable) {
+    stats.push(["Global χ² test", result.chi_square_test.passed ? "PASSED" : "FAILED"]);
+  }
+  $("levelStatsSummary").innerHTML = stats
+    .map(([label, value]) => `<div class="stat-card"><div class="label">${label}</div><div class="value">${value}</div></div>`)
+    .join("");
+
+  renderLevelResultsPointsTable(result);
+  renderLevelResultsObsTable(result);
+}
+
+function renderLevelResultsPointsTable(result) {
+  const table = $("levelResultsPointsTable");
+  const points = result.points || {};
+  table.querySelector("thead").innerHTML = `
+    <tr><th>ID</th><th>Elev. Kind</th><th>Elevation</th><th>Correction</th><th>Std dev</th></tr>`;
+  const tbody = table.querySelector("tbody");
+  tbody.innerHTML = "";
+  Object.keys(points).sort().forEach((pid) => {
+    const p = points[pid];
+    const kindLabel = p.elevation_kind === "fixed" && p.correction != null ? "fixed (constrained)" : p.elevation_kind;
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${pid}</td><td>${kindLabel}</td>
+      <td>${fmt(p.elevation, 4)}</td><td>${p.correction != null ? fmt(p.correction, 4) : "n/a"}</td>
+      <td>${fmt(p.std_dev, 4)}</td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+function renderLevelResultsObsTable(result) {
+  const table = $("levelResultsObsTable");
+  table.querySelector("thead").innerHTML = `
+    <tr><th>ID</th><th>Observed</th><th>Computed</th><th>Residual</th><th>Std. resid.</th><th>Flag</th></tr>`;
+  const tbody = table.querySelector("tbody");
+  tbody.innerHTML = "";
+  (result.observations || []).forEach((o) => {
+    const sr = o.standardized_residual;
+    const tr = document.createElement("tr");
+    if (o.enabled === false) {
+      tr.className = "obs-disabled";
+      tr.innerHTML = `
+        <td>${o.id}</td>
+        <td>${fmt(o.observed_value, 5)}</td><td>${fmt(o.computed_value, 5)}</td><td>${fmt(o.residual, 5)}</td>
+        <td>n/a</td>
+        <td><span class="flag-pill flag-pill-muted">EXCLUDED (not used)</span></td>
+      `;
+      tbody.appendChild(tr);
+      return;
+    }
+    if (sr && sr.flagged) tr.className = "flagged";
+    tr.innerHTML = `
+      <td>${o.id}</td>
+      <td>${fmt(o.observed_value, 5)}</td><td>${fmt(o.computed_value, 5)}</td><td>${fmt(o.residual, 5)}</td>
+      <td>${sr && sr.standardized_value != null ? fmt(sr.standardized_value, 2) : "n/a"}</td>
+      <td>${sr && sr.flagged ? '<span class="flag-pill">FLAGGED</span>' : ""}</td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+$("exportLevelReportBtn").addEventListener("click", () => {
+  if (!state.lastLevelReport) return;
+  downloadText("leveling_adjustment_report.txt", state.lastLevelReport);
+});
+
 function esc(s) {
   return String(s).replace(/"/g, "&quot;");
 }
 
 $("addPointBtn").addEventListener("click", () => {
-  state.points.push({ id: `P${state.points.length + 1}`, easting: 0, northing: 0, kind: "free", description: "", std_dev: null });
+  state.points.push({
+    id: `P${state.points.length + 1}`, northing: 0, easting: 0, elevation: null, description: "",
+    kind: "free", std_dev: null, elevation_kind: null, elevation_std_dev: null,
+  });
   renderPointsTable();
 });
 
@@ -295,18 +561,8 @@ async function runAdjustment() {
   $("runErrors").textContent = "";
   const payload = {
     network: {
-      points: state.points.map((p) => ({
-        id: p.id, easting: Number(p.easting), northing: Number(p.northing),
-        kind: p.kind, description: p.description || "",
-        std_dev: p.kind === "fixed" && p.std_dev != null && p.std_dev !== "" ? Number(p.std_dev) : null,
-      })),
-      observations: state.observations.map((o) => ({
-        id: o.id, obs_type: o.obs_type, from_point: o.from_point, to_point: o.to_point,
-        at_point: o.obs_type === "angle" ? o.at_point : null,
-        value: Number(o.value), std_dev: Number(o.std_dev),
-        std_dev_unit: o.obs_type === "distance" ? "sec" : o.std_dev_unit, note: o.note || "",
-        enabled: o.enabled !== false,
-      })),
+      points: existingPointsPayload(),
+      observations: existingObservationsPayload(),
     },
     options: {
       coord_tol: Number($("optCoordTol").value),

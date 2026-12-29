@@ -4,10 +4,15 @@ import pytest
 
 from engine.io_csv import (
     NetworkValidationError,
+    build_level_network,
     build_network,
+    merge_import,
+    merge_level_import,
+    parse_level_observations_csv,
     parse_observations_csv,
     parse_points_csv,
 )
+from engine.model import Observation, ObservationType, Point, PointKind
 
 POINTS_CSV = """id,easting,northing,kind,description
 A,0,0,fixed,control monument
@@ -129,3 +134,196 @@ def test_points_std_dev_rejected_when_non_positive():
     bad = "id,easting,northing,kind,description,std_dev\nA,0,0,fixed,,0\n"
     with pytest.raises(NetworkValidationError):
         parse_points_csv(bad)
+
+
+def test_points_csv_accepts_pnezd_column_order():
+    # Real PNEZD order (Point, Northing, Easting, Elevation, Description),
+    # with Meridian's own kind/std_dev appended -- parsing is by column
+    # name, not position, so this must assign northing/easting correctly
+    # and not silently swap the axes.
+    csv_text = (
+        "id,northing,easting,elevation,description,kind,std_dev\n"
+        "A,1000.0,2000.0,315.5,control monument,fixed,\n"
+        "P,1100.0,2050.0,,traverse point,free,\n"
+    )
+    points, _ = parse_points_csv(csv_text)
+    by_id = {p.id: p for p in points}
+    assert by_id["A"].northing == pytest.approx(1000.0)
+    assert by_id["A"].easting == pytest.approx(2000.0)
+    assert by_id["A"].elevation == pytest.approx(315.5)
+    assert by_id["P"].elevation is None  # blank -> not supplied
+
+
+def test_points_elevation_defaults_to_none_when_column_absent():
+    # POINTS_CSV at the top of this file has no "elevation" column at all.
+    points, _ = parse_points_csv(POINTS_CSV)
+    assert all(p.elevation is None for p in points)
+
+
+def test_points_elevation_rejects_non_numeric_value():
+    bad = "id,easting,northing,kind,description,elevation\nA,0,0,fixed,,not-a-number\n"
+    with pytest.raises(NetworkValidationError):
+        parse_points_csv(bad)
+
+
+def test_merge_import_points_only_is_accepted_with_no_observations_csv():
+    # A real-world PNEZD coordinate export has no field measurements in it --
+    # importing it alone (blank observations_csv) must work, not be forced
+    # to pair with an observations file.
+    new_points, new_observations, _ = merge_import([], [], POINTS_CSV, "")
+    assert {p.id for p in new_points} == {"A", "B", "P"}
+    assert new_observations == []
+
+
+def test_merge_import_rejects_both_inputs_blank():
+    with pytest.raises(NetworkValidationError):
+        merge_import([], [], "", "")
+
+
+def test_merge_import_skips_a_point_id_that_already_agrees():
+    existing = [Point(id="A", easting=0.0, northing=0.0, kind=PointKind.FIXED)]
+    new_points, _, _ = merge_import(existing, [], POINTS_CSV, "")
+    # A is already known (same coordinates) -- not re-added, only B and P are new.
+    assert {p.id for p in new_points} == {"B", "P"}
+
+
+def test_merge_import_flags_a_point_id_that_conflicts():
+    existing = [Point(id="A", easting=999.0, northing=999.0, kind=PointKind.FIXED)]
+    with pytest.raises(NetworkValidationError, match="already exists"):
+        merge_import(existing, [], POINTS_CSV, "")
+
+
+def test_merge_import_observations_only_against_existing_points():
+    existing = [
+        Point(id="A", easting=0.0, northing=0.0, kind=PointKind.FIXED),
+        Point(id="P", easting=40.0, northing=30.0, kind=PointKind.FREE),
+    ]
+    _, new_observations, _ = merge_import(existing, [], "", OBS_CSV)
+    assert {o.id for o in new_observations} == {"d1", "a1"}
+
+
+def test_merge_import_rejects_observation_referencing_unknown_point():
+    existing = [Point(id="A", easting=0.0, northing=0.0, kind=PointKind.FIXED)]
+    # OBS_CSV references "P", which isn't in `existing` and isn't being
+    # imported alongside it here.
+    with pytest.raises(NetworkValidationError, match="unknown point id"):
+        merge_import(existing, [], "", OBS_CSV)
+
+
+def test_merge_import_rejects_duplicate_observation_id():
+    existing_points = [
+        Point(id="A", easting=0.0, northing=0.0, kind=PointKind.FIXED),
+        Point(id="P", easting=40.0, northing=30.0, kind=PointKind.FREE),
+    ]
+    existing_obs = [
+        Observation(id="d1", obs_type=ObservationType.DISTANCE, from_point="A", to_point="P",
+                    value=50.0, std_dev=0.01)
+    ]
+    with pytest.raises(NetworkValidationError, match="already exists in the project"):
+        merge_import(existing_points, existing_obs, "", OBS_CSV)
+
+
+def test_points_csv_header_matching_is_case_insensitive():
+    # Real-world exports commonly use Title Case or ALL CAPS headers, e.g.
+    # a data collector's "ID,Northing,Easting,Descrip" -- not the lowercase
+    # names documented at the top of this module.
+    csv_text = "ID,Northing,Easting,Descrip\nA,1000,2000,control monument\n"
+    points, _ = parse_points_csv(csv_text)
+    assert len(points) == 1
+    assert points[0].northing == pytest.approx(1000.0)
+    assert points[0].easting == pytest.approx(2000.0)
+    assert points[0].description == "control monument"
+
+
+def test_points_csv_accepts_descrip_as_description_alias():
+    csv_text = "id,easting,northing,kind,descrip\nA,0,0,fixed,abbreviated description\n"
+    points, _ = parse_points_csv(csv_text)
+    assert points[0].description == "abbreviated description"
+
+
+def test_observations_csv_header_matching_is_case_insensitive():
+    csv_text = (
+        "ID,Obs_Type,From_Point,To_Point,At_Point,Value,Std_Dev,Std_Dev_Unit,Note\n"
+        "d1,distance,A,P,,50.0,0.01,,\n"
+    )
+    obs, _ = parse_observations_csv(csv_text)
+    assert len(obs) == 1
+    assert obs[0].from_point == "A"
+    assert obs[0].to_point == "P"
+
+
+# ---------------------------------------------------------------------------
+# Leveling: points.csv's elevation_kind/elevation_std_dev columns, and the
+# separate level_observations.csv format.
+# ---------------------------------------------------------------------------
+
+def test_points_csv_parses_elevation_kind_and_std_dev():
+    csv_text = (
+        "id,easting,northing,elevation,kind,elevation_kind,elevation_std_dev\n"
+        "A,0,0,100.0,fixed,fixed,0.01\n"
+        "B,0,100,,free,free,\n"
+    )
+    points, _ = parse_points_csv(csv_text)
+    by_id = {p.id: p for p in points}
+    assert by_id["A"].elevation_kind == PointKind.FIXED
+    assert by_id["A"].elevation_std_dev == pytest.approx(0.01)
+    assert by_id["B"].elevation_kind == PointKind.FREE
+    assert by_id["B"].elevation_std_dev is None
+
+
+def test_points_csv_elevation_kind_fixed_without_elevation_is_an_error():
+    csv_text = "id,easting,northing,kind,elevation_kind\nA,0,0,fixed,fixed\n"
+    with pytest.raises(NetworkValidationError, match="requires an elevation value"):
+        parse_points_csv(csv_text)
+
+
+def test_points_csv_elevation_std_dev_on_free_point_is_an_error():
+    csv_text = "id,easting,northing,elevation,kind,elevation_kind,elevation_std_dev\nA,0,0,1.0,fixed,free,0.1\n"
+    with pytest.raises(NetworkValidationError, match="only meaningful for elevation_kind=fixed"):
+        parse_points_csv(csv_text)
+
+
+LEVEL_OBS_CSV = "id,from_point,to_point,value,std_dev\nd1,A,P,2.0,0.01\n"
+
+
+def test_parse_level_observations_csv():
+    obs, _ = parse_level_observations_csv(LEVEL_OBS_CSV)
+    assert len(obs) == 1
+    assert obs[0].from_point == "A"
+    assert obs[0].to_point == "P"
+    assert obs[0].value == pytest.approx(2.0)
+
+
+def test_build_level_network_only_includes_points_with_elevation_kind():
+    points = [
+        Point("A", 0, 0, elevation=0.0, elevation_kind=PointKind.FIXED),
+        Point("P", 0, 0, elevation_kind=PointKind.FREE),
+        Point("Q", 0, 0),  # not part of any leveling network
+    ]
+    obs, _ = parse_level_observations_csv(LEVEL_OBS_CSV)
+    network = build_level_network(points, obs)
+    assert set(network.points) == {"A", "P"}
+
+
+def test_merge_level_import_points_only_in_project():
+    points = [
+        Point("A", 0, 0, elevation=0.0, elevation_kind=PointKind.FIXED),
+        Point("P", 0, 0, elevation_kind=PointKind.FREE),
+    ]
+    new_obs, _ = merge_level_import(points, [], LEVEL_OBS_CSV)
+    assert len(new_obs) == 1
+    assert new_obs[0].id == "d1"
+
+
+def test_merge_level_import_rejects_point_without_elevation_kind():
+    points = [
+        Point("A", 0, 0, elevation=0.0, elevation_kind=PointKind.FIXED),
+        Point("P", 0, 0),  # elevation_kind not set
+    ]
+    with pytest.raises(NetworkValidationError, match="not part of a leveling network"):
+        merge_level_import(points, [], LEVEL_OBS_CSV)
+
+
+def test_merge_level_import_rejects_blank_csv():
+    with pytest.raises(NetworkValidationError, match="Nothing to import"):
+        merge_level_import([], [], "")

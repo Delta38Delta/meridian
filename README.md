@@ -65,6 +65,35 @@ above; `http://localhost:8000/` is local to their machine, not a link you
 can send. If they update their copy later (e.g. `git pull`), they just
 restart the `uvicorn` command — no separate build or cache-clearing step.
 
+### Build the Mac app
+
+For a double-clickable `Meridian.app` instead (no terminal, no Python
+install needed to *run* it — Python is still needed to *build* it):
+
+```bash
+./scripts/build_mac_app.sh
+```
+
+This produces `dist/Meridian.app`: a self-contained native window (via
+[pywebview](https://pywebview.flowrl.com/)) with the same FastAPI backend
+and frontend bundled inside via [PyInstaller](https://pyinstaller.org/),
+listening only on `127.0.0.1` on a free local port it picks itself. Drag it
+to `/Applications`. It's unsigned (no Apple Developer account involved), so
+on first launch macOS Gatekeeper will say it's from an unidentified
+developer — right-click the app → **Open** once (or System Settings →
+Privacy & Security → **Open Anyway**) to get past that; every launch after
+is a normal double-click. This applies on any Mac you copy it to, not just
+the one it was built on.
+
+Two things this build only supports right now: it only runs on Apple
+Silicon (the architecture of the Mac it's built on), and it's unsigned, so
+expect that one-time Gatekeeper step on every machine it lands on.
+
+This is a separate, additive packaging target — `desktop/app.py` and
+`desktop/meridian.spec` are the only new pieces, and the requirements in
+`requirements-desktop.txt` (pywebview, pyinstaller) are only needed to
+build the app, never to develop or run the test suite.
+
 ## Traverse shorthand entry & raw closure check
 
 Typing a full `from_point,to_point,at_point` row by hand for every single
@@ -122,8 +151,9 @@ for reference.
 
 ```
 $ python -m pytest -q
-.........................................................                [100%]
-57 passed in 0.5s
+....................................................................... [ 72%]
+............................                                            [100%]
+100 passed in 0.5s
 ```
 
 What the tests actually check (not just "it runs"):
@@ -187,6 +217,17 @@ What the tests actually check (not just "it runs"):
   (missing backsight, missing precision, conflicting coordinates, an
   unresolvable first station, angle/distance on the last row).
 
+* **1D leveling adjustment** (`tests/test_leveling.py`): a hand-verified
+  benchmark-to-benchmark level line (simple weighted average, exact
+  fractions), a constrained benchmark pulled by an observation
+  (identical scalar weighted-LS structure to the 2D constrained-adjustment
+  test, see above), every insufficient/disconnected/no-free-point failure
+  mode, a blunder flagged without being silently masked by low redundancy,
+  a disabled observation excluded from the solve but still reported, and
+  the point/observation-level validation rules (`elevation_kind=fixed`
+  requires an elevation, `elevation_std_dev` only meaningful when fixed,
+  must be positive).
+
 No comparison against Star*Net or any other existing adjustment package
 has been performed; none is claimed.
 
@@ -236,6 +277,22 @@ has been performed; none is claimed.
   see "Traverse shorthand entry & raw closure check" above.
 * A plain-text report (`engine/report.py`) that never describes a
   non-converged or datum-deficient run as "adjusted coordinates".
+* **Packaged Mac app**: the same engine/API/frontend bundled by PyInstaller
+  into a double-clickable `Meridian.app` (native window via pywebview, no
+  terminal or Python install needed to run it) — see "Build the Mac app"
+  above.
+* **1D differential leveling network adjustment** (`engine/leveling.py`):
+  a second, fully independent weighted least-squares solver over
+  height-difference observations — not a combined 3D solve. A point
+  opts in to leveling separately from its horizontal control, via its
+  own `Elev. Kind` (fixed/free, in the Points table) and, for a
+  constrained benchmark, `Elev. Ctrl Std`, mirroring the horizontal
+  fixed/free/constrained pattern exactly but for vertical control. The
+  solve is exactly linear (no iteration needed), reuses the same
+  statistics as the 2D engine (variance factor, chi-square test,
+  standardized residuals), and gets its own panel, CSV import
+  (`level_observations.csv`: `id,from_point,to_point,value,std_dev,note,enabled`),
+  and results/report. See `docs/ENGINE.md` §10.
 
 ## Known limitations (see `docs/ENGINE.md` §9 for the full, precise list)
 
@@ -245,12 +302,14 @@ has been performed; none is claimed.
   prior on control.
 * No correlation between observations (the weight matrix is always
   diagonal).
-* No 1D/levelling networks, no full 3D adjustment, no GNSS vector
-  observations, no instrument/target height handling, no distance
-  reductions (slope-to-horizontal, ground-to-grid, etc.), and no survey
-  instrument error models (EDM scale/offset, circle graduation, etc.).
-  None of these is approximated by something else — they are simply
-  absent, and the software will not pretend otherwise.
+* **No unified 3D adjustment** — the 1D leveling adjustment (see above)
+  is a separate solver from the 2D horizontal one, never a combined
+  horizontal+vertical solve. No GNSS vector observations, no
+  instrument/target height handling, no distance reductions
+  (slope-to-horizontal, ground-to-grid, etc.), and no survey instrument
+  error models (EDM scale/offset, circle graduation, etc.). None of
+  these is approximated by something else — they are simply absent, and
+  the software will not pretend otherwise.
 * Standardized residuals are **internally studentized** — see
   `docs/ENGINE.md` §7 for a specific, important limitation: in a
   low-redundancy network, a sufficiently large single blunder can

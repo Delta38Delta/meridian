@@ -9,6 +9,7 @@ datum-deficient result as "adjusted coordinates".
 from __future__ import annotations
 
 from .adjustment import AdjustmentResult, AdjustmentStatus
+from .leveling import LevelAdjustmentResult, LevelAdjustmentStatus, LevelNetwork
 from .model import Network, ObservationType, PointKind
 
 _OBS_LABEL = {
@@ -182,6 +183,154 @@ def generate_report(network: Network, result: AdjustmentResult, title: str = "Su
         "judgement to interpret, do not by themselves prove any single observation is wrong, "
         "and this adjustment does not independently verify the accuracy of the supplied fixed "
         "control coordinates."
+    )
+
+    return "\n".join(lines)
+
+
+def generate_level_report(
+    network: LevelNetwork, result: LevelAdjustmentResult, title: str = "Leveling Network Adjustment Report"
+) -> str:
+    """Report for the separate 1D differential-leveling adjustment
+    (engine/leveling.py) -- same traceability intent as generate_report
+    above, reshaped for a single scalar unknown (elevation) per point
+    instead of (E, N), and with no iteration/convergence history (this
+    solve is exactly linear, not iterative -- see leveling.py)."""
+    lines: list[str] = []
+    w = lines.append
+
+    w("=" * len(title))
+    w(title)
+    w("=" * len(title))
+    w("")
+    w(f"Status: {result.status.value}")
+    w(f"Message: {result.message}")
+    w("")
+
+    w("-- Input points (leveling network) --")
+    w(f"{'id':<15}{'elev. kind':<12}{'elevation':>14}{'ctrl std':>10}  description")
+    for pid, p in sorted(network.points.items()):
+        ctrl_std = f"{p.elevation_std_dev:.4f}" if p.elevation_std_dev is not None else ""
+        elev = f"{p.elevation:.4f}" if p.elevation is not None else ""
+        w(f"{pid:<15}{p.elevation_kind.value:<12}{elev:>14}{ctrl_std:>10}  {p.description}")
+    n_constrained = sum(1 for p in network.points.values() if p.elevation_std_dev is not None)
+    if n_constrained:
+        w("")
+        w(
+            f"Note: {n_constrained} benchmark(s) have a control std dev ('ctrl std') -- these are "
+            "CONSTRAINED, not held exactly: elevation is adjustable, pulled back toward the given "
+            "value with that weight, and its own uncertainty feeds the statistics below."
+        )
+    w("")
+
+    w("-- Input height-difference observations --")
+    w(f"{'id':<15}{'from':<8}{'to':<8}{'value':>14}{'std dev':>12}")
+    for o in network.observations:
+        suffix = "  [DISABLED -- excluded from adjustment]" if not o.enabled else ""
+        w(f"{o.id:<15}{o.from_point:<8}{o.to_point:<8}{o.value:>14.5f}{o.std_dev:>12.4f}{suffix}")
+    w("")
+
+    n_disabled = sum(1 for o in network.observations if not o.enabled)
+    if n_disabled:
+        w(f"Note: {n_disabled} of {len(network.observations)} observations are disabled and were excluded "
+          "from the adjustment below (kept, not deleted).")
+        w("")
+
+    if result.connectivity and not result.connectivity.is_connected:
+        w("-- Connectivity --")
+        w(f"Unreachable free points: {', '.join(result.connectivity.unreachable_free_points)}")
+        w("")
+
+    if result.redundancy:
+        w("-- Redundancy --")
+        w(f"Observations: {result.redundancy.n_observations}")
+        if n_constrained:
+            w(f"  (includes {n_constrained} control pseudo-observation(s), not listed above)")
+        w(f"Unknowns:     {result.redundancy.n_unknowns}")
+        w(f"Degrees of freedom (redundancy): {result.redundancy.degrees_of_freedom}")
+        w("")
+
+    if result.rank and result.rank.rank_deficient:
+        w("-- Rank check --")
+        w(f"Rank-deficient by {result.rank.deficiency} (rank {result.rank.rank} of {result.rank.n_unknowns}).")
+        w("Likely a datum defect: no fixed benchmark reachable to anchor absolute elevation.")
+        w("")
+
+    if result.status != LevelAdjustmentStatus.CONVERGED:
+        w("No valid adjustment was produced. Elevations below (if any) are NOT a solution.")
+        w("")
+        return "\n".join(lines)
+
+    w("-- Adjusted elevations --")
+    w(f"{'id':<15}{'elev. kind':<12}{'elevation':>14}{'correction':>12}{'std dev':>10}")
+    for pid in sorted(result.points):
+        pr = result.points[pid]
+        # Hard-fixed (no unknown column) is NOT the same thing as
+        # "correction is None" here: unlike the 2D engine, a leveling FREE
+        # point commonly has no a priori elevation to compute a correction
+        # against (it's unknown by definition), so correction is also None
+        # for that -- genuinely different -- case. Check the real rule
+        # directly against the input point instead of inferring it.
+        input_point = network.points[pid]
+        is_hard_fixed = input_point.elevation_kind == PointKind.FIXED and input_point.elevation_std_dev is None
+        if is_hard_fixed:
+            w(f"{pid:<15}{'fixed':<12}{pr.elevation:>14.4f}{'':>12}{'':>10}")
+        else:
+            kind_label = "constrained" if pr.elevation_kind == PointKind.FIXED else "free"
+            correction = _fmt(pr.correction, 4) if pr.correction is not None else "n/a"
+            w(
+                f"{pid:<15}{kind_label:<12}{pr.elevation:>14.4f}{correction:>12}"
+                f"{_fmt(pr.std_dev, 4):>10}"
+            )
+    w("")
+
+    w("-- Adjusted observations and residuals --")
+    w(f"{'id':<15}{'observed':>14}{'computed':>14}{'residual':>12}{'std.resid':>12}  flag")
+    for obr in result.observations:
+        if not obr.enabled:
+            w(
+                f"{obr.id:<15}{obr.observed_value:>14.5f}{obr.computed_value:>14.5f}"
+                f"{obr.residual:>12.5f}{'n/a':>12}  DISABLED (not used)"
+            )
+            continue
+        sr = obr.standardized_residual
+        std_val = _fmt(sr.standardized_value, 2) if sr else "n/a"
+        flag = "FLAGGED" if (sr and sr.flagged) else ""
+        w(
+            f"{obr.id:<15}{obr.observed_value:>14.5f}{obr.computed_value:>14.5f}"
+            f"{obr.residual:>12.5f}{std_val:>12}  {flag}"
+        )
+    w("")
+
+    if result.variance_factor:
+        vf = result.variance_factor
+        w("-- Variance factor --")
+        w(f"Weighted sum of squared residuals: {vf.weighted_sum_of_squares:.6f}")
+        w(f"Degrees of freedom: {vf.degrees_of_freedom}")
+        if vf.applicable:
+            w(f"Estimated variance factor (sigma0^2): {vf.sigma0_squared:.6f}")
+        else:
+            w("Estimated variance factor: not applicable (degrees of freedom <= 0).")
+        w("")
+
+    if result.chi_square_test:
+        cs = result.chi_square_test
+        w("-- Global chi-square consistency test --")
+        if cs.applicable:
+            w(f"Statistic (WSS): {cs.statistic:.6f}, dof={cs.degrees_of_freedom}, alpha={cs.alpha}")
+            w(f"Acceptance interval: [{cs.lower_critical:.4f}, {cs.upper_critical:.4f}]")
+            w(f"Result: {'PASSED' if cs.passed else 'FAILED'} -- consistent with stated observation precisions" if cs.passed else
+              f"Result: {'PASSED' if cs.passed else 'FAILED'} -- residuals inconsistent with stated observation precisions (check for blunders or misestimated std devs)")
+        else:
+            w(f"Not applicable: {cs.note}")
+        w("")
+
+    w(
+        "NOTE: standardized-residual flags and the global chi-square test are statistical "
+        "indicators under the stated observation precisions. They require professional "
+        "judgement to interpret, do not by themselves prove any single observation is wrong, "
+        "and this adjustment does not independently verify the accuracy of the supplied fixed "
+        "benchmark elevations."
     )
 
     return "\n".join(lines)

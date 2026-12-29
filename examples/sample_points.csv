@@ -1,6 +1,6 @@
-id,easting,northing,kind,description
-A,1000.0000,1000.0000,fixed,control monument
-B,1120.0000,1000.0000,fixed,control monument
-C,1145.0000,1070.0000,free,traverse point
-D,1070.0000,1150.0000,free,traverse point
-E,1010.0000,1110.0000,free,traverse point
+id,northing,easting,elevation,description,kind
+A,1000.0000,1000.0000,,control monument,fixed
+B,1000.0000,1120.0000,,control monument,fixed
+C,1070.0000,1145.0000,,traverse point,free
+D,1150.0000,1070.0000,,traverse point,free
+E,1110.0000,1010.0000,,traverse point,free

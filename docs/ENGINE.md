@@ -35,7 +35,7 @@ what is explicitly out of scope and why.
 ## 2. Data model
 
 * **Point**: `id`, `easting`, `northing`, `kind` (`fixed` or `free`),
-  `description`.
+  `description`, `elevation`.
   * `fixed`: control. By default treated as error-free -- coordinates
     held exactly, no unknowns contributed. Giving it a `std_dev` makes
     it a *constrained* control point instead (see section 6b): still
@@ -44,6 +44,15 @@ what is explicitly out of scope and why.
   * `free`: an unknown point. Its given coordinates are the
     *approximate* (starting) coordinates for the iteration, not a
     result.
+  * `elevation`: optional Z, accepted and stored for interop with
+    real-world PNEZD point files -- never read by anything in this
+    document. The engine is 2D horizontal only; elevation carries no
+    weight, has no partial derivatives, and does not participate in the
+    adjustment in any way.
+* The points CSV format (`engine/io_csv.py`) uses PNEZD column order --
+  `id, northing, easting, elevation, description` -- with `kind` and
+  `std_dev` appended after it, since those two are Meridian-specific,
+  not part of the standard PNEZD convention.
 * **Observation**: `id`, `obs_type` (`distance` | `azimuth` | `angle`),
   `from_point`, `to_point`, `at_point` (angle only), `value`, `std_dev`,
   `std_dev_unit` (`sec` or `deg`; irrelevant for distances), `note`.
@@ -313,7 +322,10 @@ convergence.
   prior on a control point's uncertainty -- only a single scalar
   standard deviation, applied equally to E and N.
 * **Correlated observations.** The weight matrix is always diagonal.
-* 1D / vertical (levelling) networks.
+* **A unified 3D adjustment.** §10 below adds a *separate* 1D leveling
+  adjustment (independent linear least squares over height differences),
+  not a combined horizontal+vertical solve -- a point's horizontal and
+  vertical control are adjusted independently, never simultaneously.
 * Full 3D adjustment.
 * GNSS vector observations with full covariance matrices.
 * Instrument and target height corrections, and any distance reduction
@@ -325,3 +337,53 @@ convergence.
 None of the above is silently approximated by something else; they are
 simply not present. Do not rely on this software for them until a later
 version explicitly states they are implemented and tested.
+
+## 10. 1D differential leveling network adjustment (`engine/leveling.py`)
+
+A second, fully independent weighted least-squares solver from
+everything above -- it shares no code path with `AdjustmentEngine`
+beyond reusing `diagnostics.check_rank` (generic over any ndarray) and
+the statistics formulas in §7 (`stats.py`), applied to its own
+1-dimensional unknowns.
+
+* **Unknowns**: one scalar elevation per point with `elevation_kind` set
+  to `free`, or to `fixed` with an `elevation_std_dev` (constrained --
+  see below). A point participates in leveling only if `elevation_kind`
+  is set at all; a point with `elevation_kind=None` (the default) is
+  invisible to this adjustment, even if it has a 2D horizontal `kind`
+  and participates in `AdjustmentEngine`. The two control statuses
+  (`kind`/`std_dev` for horizontal, `elevation_kind`/`elevation_std_dev`
+  for vertical) are entirely independent of each other.
+* **Observations**: `LevelObservation.value` is a **reduced** height
+  difference, `elevation(to_point) − elevation(from_point)`, already
+  worked up from field backsight/foresight readings -- consistent with
+  how a 2D `DISTANCE` observation is already a reduced horizontal
+  distance (§1), not a raw slope distance. This engine does not reduce
+  raw instrument readings for you.
+* **Exactly linear -- no iteration.** Unlike §5's nonlinear horizontal
+  solve (which needs approximate starting coordinates and Gauss-Newton
+  iteration because distance/angle equations are nonlinear in E/N), a
+  height-difference observation is already linear in the unknown
+  elevations: `value = elevation(to) − elevation(from)`. One direct
+  weighted least-squares solve (`numpy.linalg.lstsq` on the normal
+  equations, via the same SVD-based cofactor-matrix approach as §5/§7,
+  for the same numerical-stability reasons) is sufficient; there is no
+  convergence history to report.
+* **Constrained benchmarks**: giving a `fixed` point an
+  `elevation_std_dev` makes it adjustable with a weighted prior pulling
+  it toward its given elevation, exactly mirroring §6b's constrained
+  horizontal control (one pseudo-observation row, weight
+  `1/elevation_std_dev²`, partial derivative 1 for its own column) --
+  same formula, one dimension instead of two.
+* **Connectivity vs. rank deficiency.** Unlike the 2D engine, leveling
+  has no separate rank-deficiency failure mode distinct from
+  disconnection: a leveling network's only datum defect is "not tied to
+  any benchmark at all" (no scale/orientation degrees of freedom exist
+  in 1D the way they do for an angle-only 2D network). Connectivity's
+  BFS seeds only from fixed/constrained-fixed points, so a network with
+  zero fixed benchmarks is reported `DISCONNECTED_NETWORK`, never
+  `RANK_DEFICIENT` -- there is nothing left to check rank against once
+  no free point is reachable.
+* **Self-masking still applies** (§7's limitation) -- it is a property
+  of the statistics (leverage, redundancy), not specific to either
+  solver.

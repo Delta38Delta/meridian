@@ -40,6 +40,12 @@ class Point:
     kind: PointKind = PointKind.FREE
     description: str = ""
     std_dev: Optional[float] = None
+    elevation: Optional[float] = None
+    # Accepted/stored for interop with real-world PNEZD point files, which
+    # routinely carry a Z value. Never read by the 2D horizontal adjustment,
+    # the geometry helpers, or its report -- that engine remains 2D horizontal
+    # only. Read ONLY by the separate 1D leveling adjustment (engine/leveling.py),
+    # and only for points that opt into that adjustment via elevation_kind below.
     # Only meaningful when kind == FIXED. None (the default): this control point
     # is held exactly at its given coordinates, as in v1's original "hard fixed"
     # behavior -- no uncertainty modeled, contributes no unknowns.
@@ -50,6 +56,16 @@ class Point:
     # (see docs/ENGINE.md section 6b). Equivalent in spirit to Star*Net's internal
     # fixed_linear_std_err, except here it is a per-point, user-supplied value
     # rather than one tiny global default.
+    elevation_kind: Optional[PointKind] = None
+    # Vertical-control counterpart to `kind`/`std_dev`, entirely independent of
+    # them -- a point's horizontal and vertical control status are not the same
+    # thing in real survey work (e.g. a benchmark with a known elevation but
+    # unknown/unneeded horizontal position, or vice versa). None (the default):
+    # this point does not participate in the leveling adjustment at all. FIXED:
+    # a benchmark, held at `elevation` exactly unless `elevation_std_dev` is
+    # given (constrained, same meaning as `std_dev` above but for elevation).
+    # FREE: elevation is unknown and solved for by the leveling adjustment.
+    elevation_std_dev: Optional[float] = None
 
     def __post_init__(self) -> None:
         if not self.id:
@@ -62,6 +78,20 @@ class Point:
                 )
             if self.std_dev <= 0:
                 raise ValueError(f"Point {self.id}: std_dev must be > 0 (got {self.std_dev})")
+        if self.elevation_kind == PointKind.FIXED and self.elevation is None:
+            raise ValueError(
+                f"Point {self.id}: elevation_kind=fixed (a benchmark) requires an elevation value"
+            )
+        if self.elevation_std_dev is not None:
+            if self.elevation_kind != PointKind.FIXED:
+                raise ValueError(
+                    f"Point {self.id}: elevation_std_dev is only meaningful for elevation_kind=fixed "
+                    "(constrained benchmark); a free point's elevation is already unconstrained"
+                )
+            if self.elevation_std_dev <= 0:
+                raise ValueError(
+                    f"Point {self.id}: elevation_std_dev must be > 0 (got {self.elevation_std_dev})"
+                )
 
 
 class ObservationType(str, Enum):
