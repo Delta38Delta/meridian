@@ -17,8 +17,11 @@ from pydantic import BaseModel, Field
 
 class PointIn(BaseModel):
     id: str
-    easting: float
-    northing: float
+    # Optional: blank for a point that exists only for the separate 1D
+    # leveling adjustment and has no horizontal role -- see engine/model.py
+    # Point.easting. Both must be given, or both left blank.
+    easting: Optional[float] = None
+    northing: Optional[float] = None
     kind: Literal["fixed", "free"] = "free"
     description: str = ""
     std_dev: Optional[float] = None  # only meaningful when kind="fixed" -- see engine/model.py Point.std_dev

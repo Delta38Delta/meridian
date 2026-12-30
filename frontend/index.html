@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Meridian v1.3.1 &mdash; Survey Network Adjustment</title>
+  <title>Meridian v1.4.0 &mdash; Survey Network Adjustment</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -24,7 +24,7 @@
       </div>
     </div>
     <div class="topbar-note">
-      2D horizontal adjustment, separate 1D leveling &middot; <span id="appVersion">v1.3.1</span>
+      2D horizontal adjustment, separate 1D leveling &middot; <span id="appVersion">v1.4.0</span>
       <button id="editProjectBtn" class="btn btn-small" hidden>Project settings</button>
     </div>
   </header>
@@ -141,7 +141,9 @@
         common in real data-collector exports.
         Points CSV columns:
         <code>id,northing,easting,elevation,description,kind,std_dev,elevation_kind,elevation_std_dev</code>
-        (PNEZD column order, with Meridian's own fields appended; <code>elevation</code> is optional &mdash;
+        (PNEZD column order, with Meridian's own fields appended; <code>northing</code>/<code>easting</code> may
+        both be left blank for a point used only in the separate Leveling network below &mdash; it has no
+        horizontal position at all, so there's nothing to fill in; <code>elevation</code> is optional &mdash;
         required if <code>elevation_kind</code>=fixed, otherwise just stored for interop with real point files;
         kind = fixed/free (HORIZONTAL control, read by this 2D adjustment); <code>std_dev</code> is optional and
         only meaningful when kind=fixed &mdash; leave it blank to hold that control point exactly, as before, or
@@ -218,6 +220,13 @@
         </table>
       </div>
       <button id="addPointBtn" class="btn btn-small">+ Add point</button>
+      <p class="hint">
+        Northing/Easting are only needed for a point used in the 2D horizontal
+        network below. A point used only in the separate Leveling network
+        further down (section 4) can leave both blank -- just give it an
+        <strong>Elev. Kind</strong> (and an Elevation if fixed); it needs no
+        horizontal position at all.
+      </p>
 
       <h2>Observations</h2>
       <p class="hint">

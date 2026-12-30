@@ -4,9 +4,9 @@
 
 // Single source of truth for the version shown in both the page <title>
 // and the topbar's "#appVersion" span below -- no templating/build step
-// here, so bump this AND desktop/meridian.spec's two "1.3.1" strings
+// here, so bump this AND desktop/meridian.spec's two "1.4.0" strings
 // together on every release (see "Build the Mac app" in README.md).
-const MERIDIAN_VERSION = "1.3.1";
+const MERIDIAN_VERSION = "1.4.0";
 document.title = `Meridian v${MERIDIAN_VERSION} \u2014 Survey Network Adjustment`;
 document.getElementById("appVersion").textContent = `v${MERIDIAN_VERSION}`;
 
@@ -167,7 +167,9 @@ $("clearBtn").addEventListener("click", () => {
 
 function existingPointsPayload() {
   return state.points.map((p) => ({
-    id: p.id, easting: Number(p.easting), northing: Number(p.northing),
+    id: p.id,
+    easting: p.easting != null && p.easting !== "" ? Number(p.easting) : null,
+    northing: p.northing != null && p.northing !== "" ? Number(p.northing) : null,
     kind: p.kind, description: p.description || "",
     std_dev: p.kind === "fixed" && p.std_dev != null && p.std_dev !== "" ? Number(p.std_dev) : null,
     elevation: p.elevation != null && p.elevation !== "" ? Number(p.elevation) : null,
@@ -284,8 +286,10 @@ function renderPointsTable() {
     const isElevFixed = p.elevation_kind === "fixed";
     tr.innerHTML = `
       <td><input value="${esc(p.id)}" data-f="id"/></td>
-      <td><input type="number" step="any" value="${p.northing}" data-f="northing"/></td>
-      <td><input type="number" step="any" value="${p.easting}" data-f="easting"/></td>
+      <td><input type="number" step="any" value="${p.northing ?? ""}" data-f="northing"
+            title="Leave blank (both Northing and Easting) for a point used only in the separate Leveling network below -- it needs no horizontal position." placeholder="n/a"/></td>
+      <td><input type="number" step="any" value="${p.easting ?? ""}" data-f="easting"
+            title="Leave blank (both Easting and Northing) for a point used only in the separate Leveling network below -- it needs no horizontal position." placeholder="n/a"/></td>
       <td><input type="number" step="any" value="${p.elevation ?? ""}" data-f="elevation"
             title="Elevation (Z). Required if Elev. Kind=fixed; otherwise just stored for reference, never used
                    by the 2D adjustment." placeholder="n/a"/></td>
@@ -315,7 +319,7 @@ function renderPointsTable() {
       el.addEventListener("change", (e) => {
         const f = e.target.dataset.f;
         if (f === "easting" || f === "northing") {
-          p[f] = parseFloat(e.target.value);
+          p[f] = e.target.value === "" ? null : parseFloat(e.target.value);
         } else if (f === "elevation") {
           p.elevation = e.target.value === "" ? null : parseFloat(e.target.value);
         } else if (f === "std_dev") {

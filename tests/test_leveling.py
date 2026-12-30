@@ -257,6 +257,25 @@ def test_level_network_rejects_unknown_point_id():
         net.add_observation(level_obs("d_AP", "A", "GHOST", 1.0))
 
 
+def test_level_adjustment_runs_with_no_horizontal_coordinates_at_all():
+    # A point used only here doesn't need Easting/Northing -- "this is just
+    # a 1D leveling" run shouldn't require them. Same hand-verified line as
+    # test_hand_verified_level_line_between_two_benchmarks above, just with
+    # every Point constructed without coordinates, to prove the leveling
+    # engine never touches them.
+    net = LevelNetwork()
+    net.points["A"] = Point("A", elevation=100.0, elevation_kind=PointKind.FIXED)
+    net.points["B"] = Point("B", elevation=106.0, elevation_kind=PointKind.FIXED)
+    net.points["P"] = Point("P", elevation_kind=PointKind.FREE)
+    net.add_observation(level_obs("d_AP", "A", "P", 3.01))
+    net.add_observation(level_obs("d_PB", "P", "B", 2.98))
+
+    result = LevelAdjustmentEngine(net, project_settings=ProjectSettings()).run()
+
+    assert result.status == LevelAdjustmentStatus.CONVERGED
+    assert result.points["P"].elevation == pytest.approx(103.015, abs=1e-6)
+
+
 # ---------------------------------------------------------------------------
 # Project-default std_dev fallback (mirrors test_project_settings.py's
 # coverage of the 2D horizontal engine's own fallback).

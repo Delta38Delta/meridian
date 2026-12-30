@@ -411,3 +411,58 @@ def test_merge_import_without_delta_z_rows_is_unaffected():
     _, new_observations, new_level_observations, _ = merge_import(existing, [], "", OBS_CSV)
     assert {o.id for o in new_observations} == {"d1", "a1"}
     assert new_level_observations == []
+
+
+# ---------------------------------------------------------------------------
+# Coordinate-less points -- a point used only in the separate 1D leveling
+# adjustment needs no Easting/Northing at all (see Point.easting in
+# engine/model.py). "this is just a 1D leveling" was the actual user
+# complaint that prompted this: don't make a leveling-only workflow invent
+# fake horizontal coordinates just to register a point.
+# ---------------------------------------------------------------------------
+
+LEVEL_ONLY_POINTS_CSV = """id,northing,easting,elevation,elevation_kind
+A,,,100.0,fixed
+B,,,,free
+"""
+
+
+def test_points_csv_blank_northing_easting_for_leveling_only_point():
+    points, _ = parse_points_csv(LEVEL_ONLY_POINTS_CSV)
+    by_id = {p.id: p for p in points}
+    assert by_id["A"].easting is None and by_id["A"].northing is None
+    assert by_id["A"].elevation_kind == PointKind.FIXED
+    assert by_id["B"].easting is None and by_id["B"].northing is None
+
+
+def test_points_csv_one_blank_one_filled_coordinate_is_an_error():
+    bad = "id,northing,easting,elevation_kind\nA,0,,fixed\n"
+    with pytest.raises(NetworkValidationError, match="must either both be given, or both left blank"):
+        parse_points_csv(bad)
+
+
+def test_build_network_excludes_coordinate_less_points():
+    points, _ = parse_points_csv(LEVEL_ONLY_POINTS_CSV)
+    points.append(Point("C", 0, 0, kind=PointKind.FIXED))  # a real 2D control point too
+    net = build_network(points, [])
+    assert set(net.points) == {"C"}  # A and B (no coordinates) are left out entirely
+
+
+def test_build_network_reports_unknown_point_id_for_2d_observation_on_coordinate_less_point():
+    points, _ = parse_points_csv(LEVEL_ONLY_POINTS_CSV)  # A and B have no coordinates
+    points.append(Point("C", 0, 0, kind=PointKind.FIXED))
+    obs = [Observation(id="d1", obs_type=ObservationType.DISTANCE, from_point="C", to_point="A", value=50.0, std_dev=0.01)]
+    with pytest.raises(NetworkValidationError, match="unknown point id"):
+        build_network(points, obs)
+
+
+def test_merge_import_coordinate_less_point_is_not_a_conflict_with_itself():
+    existing = [Point("A", elevation=100.0, elevation_kind=PointKind.FIXED)]
+    new_points, *_ = merge_import(existing, [], LEVEL_ONLY_POINTS_CSV.replace("\nB,,,,free\n", "\n"), "")
+    assert new_points == []  # same id, both coordinate-less -- already known, not a conflict
+
+
+def test_merge_import_rejects_conflict_between_coordinate_less_and_real_coordinates():
+    existing = [Point("A", easting=0.0, northing=0.0, kind=PointKind.FIXED)]
+    with pytest.raises(NetworkValidationError, match="already exists"):
+        merge_import(existing, [], "id,northing,easting,elevation_kind\nA,,,free\n", "")

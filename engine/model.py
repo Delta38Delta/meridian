@@ -35,8 +35,16 @@ class PointKind(str, Enum):
 @dataclass
 class Point:
     id: str
-    easting: float
-    northing: float
+    # Optional: a point that exists only for the separate 1D leveling
+    # adjustment (elevation_kind set, no horizontal role at all) doesn't
+    # need coordinates -- "this is just a 1D leveling" run shouldn't require
+    # inventing fake Easting/Northing. None here means "not part of the 2D
+    # horizontal network"; see build_network() in engine/io_csv.py, which
+    # leaves such a point out of the 2D Network it assembles rather than
+    # erroring -- the 2D engine itself (engine/adjustment.py) still assumes
+    # every point IN a Network has real coordinates, same as before.
+    easting: Optional[float] = None
+    northing: Optional[float] = None
     kind: PointKind = PointKind.FREE
     description: str = ""
     std_dev: Optional[float] = None
@@ -70,6 +78,12 @@ class Point:
     def __post_init__(self) -> None:
         if not self.id:
             raise ValueError("Point id must be a non-empty string")
+        if (self.easting is None) != (self.northing is None):
+            raise ValueError(
+                f"Point {self.id}: easting and northing must either both be given, or both left "
+                "blank (a leveling-only point with no horizontal role at all) -- one without the "
+                "other isn't a valid coordinate"
+            )
         if self.std_dev is not None:
             if self.kind != PointKind.FIXED:
                 raise ValueError(

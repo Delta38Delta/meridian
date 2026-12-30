@@ -485,6 +485,21 @@ def test_non_positive_std_dev_on_a_fixed_point_is_rejected():
         Point("A", 0.0, 0.0, PointKind.FIXED, std_dev=0.0)
 
 
+def test_point_with_no_coordinates_at_all_is_valid():
+    # A point used only in the separate 1D leveling adjustment needs no
+    # horizontal position -- "this is just a 1D leveling" shouldn't require
+    # inventing fake Easting/Northing just to register the point.
+    p = Point("A", elevation=100.0, elevation_kind=PointKind.FIXED)
+    assert p.easting is None and p.northing is None
+
+
+def test_point_with_only_one_coordinate_given_is_rejected():
+    with pytest.raises(ValueError, match="must either both be given, or both left blank"):
+        Point("A", easting=0.0, northing=None)
+    with pytest.raises(ValueError, match="must either both be given, or both left blank"):
+        Point("A", easting=None, northing=0.0)
+
+
 def test_elevation_is_stored_but_has_no_effect_on_the_adjustment():
     # Same resection network as the hand-verified test above, once with an
     # elevation on every point and once without -- results must be

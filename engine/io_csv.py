@@ -18,6 +18,13 @@ points.csv columns:
   - Column order follows the standard survey PNEZD convention (Point,
     Northing, Easting, Elevation, Description), with Meridian's own
     fields appended after it.
+  - northing/easting: both optional, but only together -- blank BOTH for a
+    point used only in the separate 1D leveling adjustment below (it has
+    no horizontal role at all, so there's nothing to give it); blank just
+    one is an error, same as Point.__post_init__ in engine/model.py. Such a
+    point is simply left out of the 2D Network (see build_network()) --
+    referencing it from a 2D observation then fails the same way
+    referencing any other undefined point id does.
   - elevation: optional. Required if elevation_kind=fixed (see below);
     otherwise just stored for interop with real-world point files (which
     commonly carry a Z) without being read by anything. Leave blank if you
@@ -107,6 +114,17 @@ def _get_any(row: dict, *keys: str) -> str:
     return ""
 
 
+def _coords_conflict(a: Point, b: Point) -> bool:
+    """True if two same-id points disagree on coordinates -- including the
+    case where one has them and the other doesn't (a leveling-only point,
+    Point.easting is None, is never "the same" as one with real coordinates)."""
+    if (a.easting is None) != (b.easting is None):
+        return True
+    if a.easting is None:
+        return False  # both coordinate-less: not a conflict
+    return abs(a.easting - b.easting) > 1e-6 or abs(a.northing - b.northing) > 1e-6
+
+
 def _case_insensitive_reader(text: str) -> csv.DictReader:
     """A DictReader whose column names are matched case-insensitively --
     real-world point/observation exports routinely use Title Case or ALL
@@ -137,16 +155,33 @@ def parse_points_csv(text: str) -> tuple[list[Point], list[str]]:
             continue
         seen_ids.add(pid)
 
-        try:
-            northing = float(_get(row, "northing"))
-        except ValueError:
-            errors.append(f"points.csv line {line_no} ({pid}): northing is not a number")
+        # Both columns must still be present in the header (checked above),
+        # but a cell may be left blank for a point that exists only for the
+        # separate 1D leveling adjustment and has no horizontal role at all
+        # (see Point.easting in engine/model.py) -- one of the two blank and
+        # not the other is still an error, same as Point.__post_init__.
+        northing_raw = _get(row, "northing")
+        easting_raw = _get(row, "easting")
+        if not northing_raw and not easting_raw:
+            northing = easting = None
+        elif not northing_raw or not easting_raw:
+            errors.append(
+                f"points.csv line {line_no} ({pid}): northing and easting must either both be "
+                "given, or both left blank (a leveling-only point) -- one without the other isn't "
+                "a valid coordinate"
+            )
             continue
-        try:
-            easting = float(_get(row, "easting"))
-        except ValueError:
-            errors.append(f"points.csv line {line_no} ({pid}): easting is not a number")
-            continue
+        else:
+            try:
+                northing = float(northing_raw)
+            except ValueError:
+                errors.append(f"points.csv line {line_no} ({pid}): northing is not a number")
+                continue
+            try:
+                easting = float(easting_raw)
+            except ValueError:
+                errors.append(f"points.csv line {line_no} ({pid}): easting is not a number")
+                continue
 
         elevation: float | None = None
         if has_elevation_col:
@@ -420,10 +455,20 @@ def build_level_network(points: list[Point], observations: list[LevelObservation
 def build_network(points: list[Point], observations: list[Observation]) -> Network:
     """Assembles a Network from already-parsed rows, validating
     cross-references (observations referring to unknown points) and
-    the minimal structural requirement of at least one fixed point."""
+    the minimal structural requirement of at least one fixed point.
+
+    A point with no easting/northing (one that exists only for the
+    separate 1D leveling adjustment -- see Point.easting) is left out of
+    the 2D Network entirely, not an error by itself: it simply has no
+    horizontal role. If a 2D observation then references it, that comes
+    back as the same "unknown point id" error as any other undefined
+    point -- which is accurate, since as far as this Network is
+    concerned, it isn't defined."""
     errors: list[str] = []
     network = Network()
     for p in points:
+        if p.easting is None or p.northing is None:
+            continue
         try:
             network.add_point(p)
         except ValueError as exc:
@@ -530,13 +575,14 @@ def merge_import(
             if prior is None:
                 new_points.append(p)
                 known_points[p.id] = p
-            elif abs(p.easting - prior.easting) > 1e-6 or abs(p.northing - prior.northing) > 1e-6:
+            elif _coords_conflict(p, prior):
                 errors.append(
                     f"points.csv: point '{p.id}' already exists at ({prior.easting}, {prior.northing}) but this "
                     f"file gives ({p.easting}, {p.northing}) -- remove it from the file or update the existing "
                     "point directly"
                 )
-            # else: same id, same coordinates -- already known, not re-added, not a conflict.
+            # else: same id, same coordinates (both coordinate-less counts as
+            # "same") -- already known, not re-added, not a conflict.
 
     new_observations: list[Observation] = []
     new_level_observations: list[LevelObservation] = []
