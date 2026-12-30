@@ -79,11 +79,11 @@ app = BUNDLE(
     name="Meridian.app",
     icon=str(project_root / "desktop" / "assets" / "Meridian.icns"),
     bundle_identifier="com.meridian.app",
-    version="1.3.0",
+    version="1.3.1",
     info_plist={
         "CFBundleName": "Meridian",
         "CFBundleDisplayName": "Meridian",
-        "CFBundleShortVersionString": "1.3.0",
+        "CFBundleShortVersionString": "1.3.1",
         "NSHighResolutionCapable": True,
         "LSMinimumSystemVersion": "11.0",
     },
