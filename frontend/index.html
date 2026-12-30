@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Meridian v1.6.0 &mdash; Survey Network Adjustment</title>
+  <title>Meridian v1.7.1 &mdash; Survey Network Adjustment</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -24,7 +24,7 @@
       </div>
     </div>
     <div class="topbar-note">
-      2D horizontal adjustment, separate 1D leveling &middot; <span id="appVersion">v1.6.0</span>
+      2D horizontal adjustment, separate 1D leveling &middot; <span id="appVersion">v1.7.1</span>
       <button id="editProjectBtn" class="btn btn-small" hidden>Project settings</button>
     </div>
   </header>
@@ -164,8 +164,8 @@
         <code>obs_type=delta_z</code> (value = elevation(To) &minus; elevation(From)) &mdash; these rows are routed
         automatically into the Leveling network below instead, so one combined field file with both horizontal shots
         and height differences on the same legs can be imported here in one go, without splitting it into two files
-        by hand first; each referenced point still needs <code>elevation_kind</code> set (fixed/free), via the Points
-        table or points.csv, same as the dedicated Leveling CSV import below.
+        by hand first; at least one benchmark needs <code>elevation_kind</code>=fixed, and other leveled points count
+        as free.
       </p>
       <div class="file-row">
         <label class="file-label">Points CSV
@@ -216,7 +216,7 @@
             <tr>
               <th>ID</th><th>Northing (<span class="linear-unit">m</span>)</th><th>Easting (<span class="linear-unit">m</span>)</th><th>Elevation (<span class="linear-unit">m</span>)</th><th>Description</th><th>Kind</th>
               <th title="Control std dev: only for fixed points, leave blank to hold exactly">Ctrl Std Dev</th>
-              <th title="Vertical control status for the separate leveling adjustment below -- independent of Kind. Blank: not part of any leveling network.">Elev. Kind</th>
+              <th title="Vertical control status for the separate leveling adjustment below -- independent of Kind. Blank: free if a leveling row uses this point. Set at least one benchmark to fixed.">Elev. Kind</th>
               <th title="Elevation control std dev: only for elevation_kind=fixed, leave blank to hold that benchmark exactly">Elev. Ctrl Std</th>
               <th></th>
             </tr>
@@ -228,9 +228,9 @@
       <p class="hint">
         Northing/Easting are only needed for a point used in the 2D horizontal
         network below. A point used only in the separate Leveling network
-        further down (section 4) can leave both blank -- just give it an
-        <strong>Elev. Kind</strong> (and an Elevation if fixed); it needs no
-        horizontal position at all.
+        further down (section 4) can leave both blank -- it needs no
+        horizontal position at all. Set <strong>Elev. Kind</strong> to fixed on each
+        benchmark and enter its Elevation; the other leveled points count as free.
       </p>
 
       <h2>Observations</h2>
@@ -315,7 +315,7 @@
     <section class="panel" id="runPanel">
       <h2>3. Run adjustment</h2>
       <div class="options-row">
-        <label>Flag threshold (|standardized residual|)
+        <label>Flag threshold (StdRes = residual &divide; std dev)
           <input type="number" id="optFlagThreshold" value="3.0" step="0.1" min="0.5" />
         </label>
         <button id="runBtn" class="btn btn-primary btn-large">Run adjustment</button>
@@ -341,7 +341,7 @@
       </div>
 
       <p class="disclaimer">
-        Standardized-residual flags and the global chi-square test are statistical indicators under the
+        StdRes flags (residual &divide; std dev) and the global chi-square test are statistical indicators under the
         stated observation precisions. They do not by themselves prove any single observation is wrong,
         and this adjustment does not independently verify the accuracy of the supplied fixed control
         coordinates. Nothing is ever auto-removed or auto-downweighted &mdash; review flagged rows yourself.
@@ -356,8 +356,8 @@
     <section class="panel" id="levelPanel">
       <h2>4. Leveling network <span class="muted">(1D differential leveling &mdash; a separate adjustment from the 2D horizontal one above)</span></h2>
       <p class="hint">
-        Points participate here only if they have an <code>Elev. Kind</code> set (fixed/free) in the Points table
-        above &mdash; add that there first. Height-difference observations go in the table below: one row per
+        In the Points table above, set <code>Elev. Kind</code> to fixed and enter an Elevation for at least one
+        benchmark. Every other point used below counts as free. Height-difference observations go in the table below: one row per
         leveling run, <code>value</code> = elevation(To) &minus; elevation(From), a REDUCED value (already worked
         up from backsight/foresight field readings), in your project's linear unit, with <code>std_dev</code> in
         the same unit &mdash; optional; leave it blank to use the project's default leveling error model instead (set
@@ -417,7 +417,13 @@
     <section class="panel" id="plotPanel">
       <h2>Network plot</h2>
       <div class="plot-controls">
-        <label>Error ellipse exaggeration
+        <label id="plotModeLabel" hidden>Show
+          <select id="plotMode">
+            <option value="map">2D network</option>
+            <option value="level">Leveling network</option>
+          </select>
+        </label>
+        <label id="ellipseControl">Error ellipse exaggeration
           <input type="range" id="ellipseScale" min="1" max="2000" value="200" />
           <span id="ellipseScaleLabel">200&times;</span>
         </label>

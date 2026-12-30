@@ -325,13 +325,18 @@ def test_merge_level_import_points_only_in_project():
     assert new_obs[0].id == "d1"
 
 
-def test_merge_level_import_rejects_point_without_elevation_kind():
+def test_merge_level_import_accepts_point_with_blank_elevation_kind():
     points = [
         Point("A", 0, 0, elevation=0.0, elevation_kind=PointKind.FIXED),
-        Point("P", 0, 0),  # elevation_kind not set
+        Point("P", 0, 0),  # elevation_kind not set: counts as free when adjusted
     ]
-    with pytest.raises(NetworkValidationError, match="not part of a leveling network"):
-        merge_level_import(points, [], LEVEL_OBS_CSV)
+    new_obs, _ = merge_level_import(points, [], LEVEL_OBS_CSV)
+    assert [o.id for o in new_obs] == ["d1"]
+
+
+def test_merge_level_import_rejects_unknown_point():
+    with pytest.raises(NetworkValidationError, match="unknown point id 'P'"):
+        merge_level_import([Point("A", elevation=0.0, elevation_kind=PointKind.FIXED)], [], LEVEL_OBS_CSV)
 
 
 def test_merge_level_import_rejects_blank_csv():
@@ -382,13 +387,13 @@ def test_merge_import_splits_delta_z_rows_into_level_observations():
     assert new_level_observations[0].std_dev is None
 
 
-def test_merge_import_delta_z_requires_elevation_kind_on_referenced_points():
+def test_merge_import_delta_z_accepts_points_with_blank_elevation_kind():
     points = [
         Point("A", 0, 0, kind=PointKind.FIXED),  # no elevation_kind set
         Point("P", 40, 30, kind=PointKind.FREE),
     ]
-    with pytest.raises(NetworkValidationError, match="not part of a leveling network"):
-        merge_import(points, [], "", MIXED_OBS_CSV)
+    _, _, new_level_observations, _ = merge_import(points, [], "", MIXED_OBS_CSV)
+    assert [o.id for o in new_level_observations] == ["z1"]
 
 
 def test_merge_import_delta_z_rejects_duplicate_id_against_existing_level_observations():

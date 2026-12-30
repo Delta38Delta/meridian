@@ -19,6 +19,11 @@ reproduced as homework; the comparison is between two pieces of software.
 > chi-square test fails high. The saved `meridian_report*.txt` files here
 > predate that, as do the std devs and ellipses quoted in sections 4 and 5.
 >
+> Meridian 1.7.0 changed the standardized residual to match Star\*Net's
+> `StdRes`. Star\*Net flags all 21 observations here, and so does Meridian
+> now; `dist_L26` is the one it names as the most likely cause. The residual
+> figures and flags below are from the older method.
+>
 > This network and three more (another 2D traverse and two leveling networks)
 > are now compared with Star\*Net's listings automatically in
 > [`tests/test_starnet_comparison.py`](../../tests/test_starnet_comparison.py).

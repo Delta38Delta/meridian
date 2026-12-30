@@ -30,7 +30,9 @@ from engine.io_csv import (
 from engine.leveling import LevelAdjustmentEngine, LevelObservation
 from engine.model import AngleUnit, Network, Observation, ObservationType, Point, PointKind
 from engine.project import AngularDisplayUnit, LinearUnit, ProjectSettings
-from engine.report import generate_level_report, generate_report
+from engine.report import (
+    explain_adjustment, explain_level_adjustment, generate_level_report, generate_report,
+)
 from engine.traverse import compute_loop_closure, expand_traverse
 from .schemas import (
     AdjustRequest,
@@ -216,13 +218,17 @@ def adjust(req: AdjustRequest) -> dict:
         standardized_residual_flag_threshold=req.options.standardized_residual_flag_threshold,
     )
     result = engine.run()
+    explanation = explain_adjustment(
+        network, result, project_settings.angular_display_unit, project_settings.linear_unit, engine
+    )
     report_text = generate_report(
         network, result,
         project_name=project_settings.name,
         angular_display_unit=project_settings.angular_display_unit,
         linear_unit=project_settings.linear_unit,
+        explanation=explanation,
     )
-    return {"result": to_jsonable(result), "report": report_text}
+    return {"result": to_jsonable(result), "report": report_text, "failure": to_jsonable(explanation)}
 
 
 @app.post("/api/traverse/expand")
@@ -263,8 +269,7 @@ def import_level_csv(req: LevelCsvImportRequest) -> dict:
     """Merges a level_observations.csv into the project's current leveling
     observations -- there is no points-file half here; leveling
     observations always reference points that already exist in the
-    project's (shared) points list, with elevation_kind already set on
-    them (via the Points table or points.csv). See
+    project's (shared) points list. See
     engine/io_csv.py merge_level_import()."""
     try:
         existing_points = _points_from_schema(req.existing_points)
@@ -293,10 +298,12 @@ def level_adjust(req: LevelAdjustRequest) -> dict:
     project_settings = _project_settings_from_schema(req.project)
     engine = LevelAdjustmentEngine(network, project_settings=project_settings)
     result = engine.run()
+    explanation = explain_level_adjustment(result, project_settings.linear_unit)
     report_text = generate_level_report(
-        network, result, project_name=req.project.name, linear_unit=project_settings.linear_unit
+        network, result, project_name=req.project.name, linear_unit=project_settings.linear_unit,
+        explanation=explanation,
     )
-    return {"result": to_jsonable(result), "report": report_text}
+    return {"result": to_jsonable(result), "report": report_text, "failure": to_jsonable(explanation)}
 
 
 @app.get("/api/example")

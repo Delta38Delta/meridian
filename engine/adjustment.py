@@ -42,6 +42,7 @@ Method summary (full derivation in docs/ENGINE.md):
 
 from __future__ import annotations
 
+import copy
 import math
 from dataclasses import dataclass, field
 from enum import Enum
@@ -152,6 +153,17 @@ class AdjustmentEngine:
         self.project_settings = project_settings or ProjectSettings()
         self.rank_rel_tol = rank_rel_tol
         self.flag_threshold = standardized_residual_flag_threshold
+
+    def chi_square_without(self, observation_id: str) -> ChiSquareTestResult | None:
+        """The chi-square test from a full re-run with one observation left
+        out, or None if that network cannot be adjusted. The report uses it
+        to say which observation a failed test comes from."""
+        rerun = copy.copy(self)
+        rerun.network = Network(
+            points=self.network.points,
+            observations=[o for o in self.network.observations if o.id != observation_id],
+        )
+        return rerun.run().chi_square_test
 
     def _station_distance(self, id_a: str, id_b: str) -> float:
         """Straight-line distance between two points' CURRENT (approximate
@@ -413,8 +425,7 @@ class AdjustmentEngine:
 
         obs_ids = [o.id for o in active_obs]
         std_residuals = standardized_residuals(
-            obs_ids, residuals_unweighted, qvv_diag,
-            var_factor.sigma0_squared, self.flag_threshold,
+            obs_ids, residuals_unweighted, np.sqrt(qll_diag), qvv_diag, self.flag_threshold,
         )
         std_residual_by_id = {sr.observation_id: sr for sr in std_residuals}
         residual_by_id = {oid: r for oid, r in zip(obs_ids, residuals_unweighted)}

@@ -158,6 +158,7 @@ tr.obs-disabled, tr.obs-disabled input, tr.obs-disabled select {
 
 .export-row { display: flex; gap: 10px; margin-top: 12px; }
 
+.plot-controls [hidden] { display: none; }
 .plot-wrap { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: #fcfdfd; }
 #networkPlot { width: 100%; height: 560px; display: block; cursor: grab; }
 #networkPlot.dragging { cursor: grabbing; }

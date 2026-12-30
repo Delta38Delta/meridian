@@ -22,13 +22,11 @@ for the full discussion):
   chance of at least one false flag is higher than the per-test alpha
   suggests. Treat flags as a prompt for professional judgement, not an
   automatic accept/reject rule.
-* These are INTERNALLY studentized residuals: sigma0^2 is estimated
-  from the same residuals being tested. In a network with low
-  redundancy, a single blunder can inflate sigma0^2 enough to partly
-  mask itself (its own standardized residual comes out smaller than the
-  size of the blunder would suggest). More redundant, well-distributed
-  observations make this self-masking effect smaller; it is not
-  eliminated by raising the flag threshold.
+* Standardized residuals follow Star*Net's StdRes: residual divided by
+  the observation's own a priori std dev. One large blunder spreads into
+  its neighbours' residuals, so several rows can be flagged at once;
+  StandardizedResidual.wss_drop says how much of the failure each one
+  accounts for (see report.explain_failure).
 """
 
 from __future__ import annotations
@@ -177,46 +175,33 @@ def error_ellipse(
 class StandardizedResidual:
     observation_id: str
     residual: float
-    standardized_value: float | None
+    standardized_value: float | None  # residual / a priori std dev (Star*Net's StdRes)
     flagged: bool
+    wss_drop: float | None = None     # fall in the weighted sum of squares if left out: v^2 / qvv
     note: str = ""
 
 
 def standardized_residuals(
     observation_ids: list[str],
     residuals: np.ndarray,
+    std_devs: np.ndarray,
     qvv_diag: np.ndarray,
-    sigma0_squared: float | None,
     flag_threshold: float = 3.0,
 ) -> list[StandardizedResidual]:
     """qvv_diag: diagonal of Qvv = Qll - A Qxx A^T (cofactor of the
-    residuals), one entry per observation, in the same order as
-    `observation_ids` and `residuals`. Entries of Qvv can be numerically
-    ~0 for observations with (near) zero redundancy contribution; those
-    are reported as not computable rather than divided-by-zero.
+    residuals). All arrays are in the order of `observation_ids`, with
+    residuals and std_devs in the same unit. An observation with (near)
+    zero redundancy always has a residual of ~0 whatever its error, so it
+    is reported as not checkable rather than as a perfect fit.
     """
     out: list[StandardizedResidual] = []
-    for obs_id, v, qvv in zip(observation_ids, residuals, qvv_diag):
-        if sigma0_squared is None:
+    for obs_id, v, sigma, qvv in zip(observation_ids, residuals, std_devs, qvv_diag):
+        v, sigma, qvv = float(v), float(sigma), float(qvv)
+        if qvv <= 1e-9 * sigma ** 2:
             out.append(
-                StandardizedResidual(obs_id, float(v), None, False, "No redundancy: not computable.")
+                StandardizedResidual(obs_id, v, None, False, note="Not checked by any other observation.")
             )
             continue
-        denom = sigma0_squared * qvv
-        if denom <= 1e-14:
-            out.append(
-                StandardizedResidual(
-                    obs_id, float(v), None, False, "Near-zero residual cofactor: not computable."
-                )
-            )
-            continue
-        standardized = float(v) / math.sqrt(denom)
-        out.append(
-            StandardizedResidual(
-                obs_id,
-                float(v),
-                standardized,
-                abs(standardized) >= flag_threshold,
-            )
-        )
+        value = v / sigma
+        out.append(StandardizedResidual(obs_id, v, value, abs(value) >= flag_threshold, v ** 2 / qvv))
     return out

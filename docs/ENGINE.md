@@ -306,6 +306,12 @@ convergence.
   (blunder, or optimistic std devs); below the lower critical value
   suggests the stated std devs are pessimistic. **Only meaningful when
   `r > 0`**; reported as not-applicable otherwise.
+* **Why the test failed** (report and results screen): leaving out observation `i`
+  lowers the weighted sum of squares by `v_i²/qvv_i`. The report uses that
+  to find which single observation, if any, would bring the statistic
+  under the limit. This is exact for leveling. In 2D it only picks the
+  four leading candidates, and the adjustment is re-run without each one.
+  One suspect is named only when no other single removal would also pass.
 * **Coordinate std devs and error ellipses**: `Cx = k · Qxx`, using the
   same rule as Star*Net. `k = 1` (the stated observation precisions are
   taken as given) unless the chi-square test fails on the **high** side,
@@ -318,27 +324,20 @@ convergence.
   2.4477 × the standard ellipse at 95%. When `r == 0` the ellipse is
   labelled as not statistically tested. Before version 1.6.0 Meridian
   always scaled by `σ₀²` and used an F-distribution for ellipses.
-  Leveling std devs follow the same rule. Standardized residuals below
-  still always use the estimated `σ₀²`.
-* **Standardized residuals**: `v_i / sqrt(σ₀² · Qvv_ii)`, where
-  `Qvv = Qll − A·Qxx·Aᵀ` is the residuals' cofactor matrix and
-  `Qll = diag(1/weight)` (independent observations). Flagged when
-  `|standardized residual| ≥` a user-configurable threshold (default 3).
+  Leveling std devs follow the same rule.
+* **Standardized residuals**: `StdRes = v_i / σ_i`, the residual over the
+  observation's own a priori std dev, the same as Star*Net's `StdRes`.
+  Flagged when `|StdRes| ≥` a user-configurable threshold (default 3).
+  An observation that nothing else checks (`Qvv_ii ≈ 0`, where
+  `Qvv = Qll − A·Qxx·Aᵀ`) shows `n/a`, because its residual is always
+  about 0 however wrong it is.
 
-  **Limitation — internal studentization and self-masking.** `σ₀²` is
-  estimated from the very residuals being tested. In a low-redundancy
-  network, a single blunder can inflate the estimated `σ₀²` enough to
-  partly mask itself: as a blunder's magnitude grows without bound, its
-  own standardized residual asymptotically approaches (but cannot
-  exceed) roughly `sqrt(r)` once it dominates `WSS` — so in a network
-  with `r = 2`, no blunder of any size in a single observation can ever
-  produce a standardized residual above about 1.4, regardless of the
-  flag threshold. More redundant, well-distributed observations shrink
-  this effect. This is a property of the statistics, not a software bug
-  — `tests/test_adjustment.py` and the sample project in `examples/`
-  are deliberately built with enough redundancy that the included
-  blunder *can* be flagged, and the phenomenon itself is worth knowing
-  when a network "passes" despite an obvious-looking error.
+  **Limitation: one blunder can flag its neighbours.** A large error is
+  spread over the observations around it, so several good rows can be
+  flagged with it. The "most likely cause" label below is what tells them
+  apart. Before version 1.7.0 Meridian divided by the estimated `σ₀` as
+  well, which kept neighbours unflagged but meant that in a small network
+  a blunder of any size could go unflagged.
   **Flags are a prompt for professional judgement, never an
   automatic accept/reject rule** — they do not prove a specific
   observation is wrong, and an adjustment that passes every statistical
@@ -397,10 +396,11 @@ the statistics formulas in §7 (`stats.py`), applied to its own
 
 * **Unknowns**: one scalar elevation per point with `elevation_kind` set
   to `free`, or to `fixed` with an `elevation_std_dev` (constrained --
-  see below). A point participates in leveling only if `elevation_kind`
-  is set at all; a point with `elevation_kind=None` (the default) is
-  invisible to this adjustment, even if it has a 2D horizontal `kind`
-  and participates in `AdjustmentEngine`. The two control statuses
+  see below). A point with `elevation_kind=None` (the default) counts as
+  `free` if a leveling observation uses it (`build_level_network`), and
+  otherwise takes no part in this adjustment, even if it has a 2D
+  horizontal `kind` and participates in `AdjustmentEngine`. At least one
+  point must be `fixed`. The two control statuses
   (`kind`/`std_dev` for horizontal, `elevation_kind`/`elevation_std_dev`
   for vertical) are entirely independent of each other.
 * **Observations**: `LevelObservation.value` is a **reduced** height
@@ -427,8 +427,8 @@ the statistics formulas in §7 (`stats.py`), applied to its own
   than having to be split by hand into the horizontal observations.csv
   and the separate `level_observations.csv` first. A routed row is
   validated against the same rules as the dedicated leveling importer
-  (`merge_level_import`): both referenced points must already have
-  `elevation_kind` set.
+  (`merge_level_import`): both referenced points must already
+  exist.
 * **Exactly linear -- no iteration.** Unlike §5's nonlinear horizontal
   solve (which needs approximate starting coordinates and Gauss-Newton
   iteration because distance/angle equations are nonlinear in E/N), a
@@ -453,6 +453,5 @@ the statistics formulas in §7 (`stats.py`), applied to its own
   zero fixed benchmarks is reported `DISCONNECTED_NETWORK`, never
   `RANK_DEFICIENT` -- there is nothing left to check rank against once
   no free point is reachable.
-* **Self-masking still applies** (§7's limitation) -- it is a property
-  of the statistics (leverage, redundancy), not specific to either
-  solver.
+* **Flags work the same way**, including §7's limitation: one blunder can
+  flag the good observations around it.

@@ -11,7 +11,7 @@ any existing product was used.
 
 ![Adjustment results for the sample project](docs/images/results.png)
 
-**Current version: 1.6.0.** It is a personal project that is still being
+**Current version: 1.7.1.** It is a personal project that is still being
 tested: check its results independently before relying on them for real
 work. See [Known limitations](#known-limitations-see-docsenginemd-9-for-the-full-precise-list).
 
@@ -48,9 +48,8 @@ Star\*Net-PRO 10. With the same inputs:
 Error ellipses match on both 2D networks. These comparisons run with the
 test suite ([`tests/test_starnet_comparison.py`](tests/test_starnet_comparison.py)).
 
-Meridian's flagged residuals are **not** the same number as Star\*Net's
-`StdRes`; [the validation report](validation/bcit_geom4091_q1/VALIDATION_REPORT.md)
-explains the difference. Four coursework networks are good evidence, not a
+`StdRes` also matches wherever it was compared (the blunder traverse and both
+leveling networks). Four coursework networks are good evidence, not a
 certification.
 
 Independent comparisons are very welcome; please open an issue.
@@ -198,7 +197,7 @@ for reference.
 
 ```
 $ python -m pytest -q
-152 passed
+161 passed
 ```
 
 What the tests actually check (not just "it runs"):
@@ -273,7 +272,7 @@ What the tests actually check (not just "it runs"):
   requires an elevation, `elevation_std_dev` only meaningful when fixed,
   must be positive).
 
-For the one comparison against Star\*Net, see "Has it been checked against
+For the comparisons against Star\*Net, see "Has it been checked against
 anything?" above.
 
 ## What is implemented
@@ -338,12 +337,15 @@ anything?" above.
   deviations, error ellipses (confidence regions scaled as Star*Net does,
   confidence level user-selectable), adjusted observations and residuals,
   degrees of freedom, weighted sum of squares, estimated variance factor,
-  global chi-square consistency test, standardized residuals with
+  global chi-square consistency test, `StdRes` (residual over std dev) with
   configurable flagging threshold.
 * Interactive network plot: fixed vs. free points, observations
   color-coded by type, error ellipses (with a clearly labelled
   exaggeration factor — they are almost never visible at true scale),
-  pan and zoom.
+  pan and zoom. Leveling runs are drawn on it too, as dashed lines where
+  the points have a Northing/Easting. Where they don't, the plot shows
+  the leveling network as a diagram (not to scale) with each height
+  difference, its direction and the adjusted elevations.
 * Adjusted coordinates and the full adjustment report each open in their
   own scrollable window to review, then print, save as PDF, or save as
   CSV/text. The main window stays where it was.
@@ -351,6 +353,9 @@ anything?" above.
   and linear unit apply everywhere: tables, results and reports. Changing
   the linear unit converts the numbers already entered. Angle and azimuth
   std devs are always in arcsec.
+* When the global chi-square test fails, the results screen and report
+  give a short explanation: which observation accounts for it, or that no single one
+  does. It is a pointer for checking field notes, not proof of a blunder.
 * The global chi-square result says which side it failed on: HIGH
   (possible blunder) or LOW (data fit better than the stated std devs).
 * **Traverse shorthand entry**: one row per station instead of one row per
@@ -365,9 +370,10 @@ anything?" above.
   above.
 * **1D differential leveling network adjustment** (`engine/leveling.py`):
   a second, fully independent weighted least-squares solver over
-  height-difference observations — not a combined 3D solve. A point
-  opts in to leveling separately from its horizontal control, via its
-  own `Elev. Kind` (fixed/free, in the Points table) and, for a
+  height-difference observations — not a combined 3D solve. A point's
+  vertical control is separate from its horizontal control: set
+  `Elev. Kind` to fixed on each benchmark in the Points table (any other
+  point used in a leveling row counts as free) and, for a
   constrained benchmark, `Elev. Ctrl Std`, mirroring the horizontal
   fixed/free/constrained pattern exactly but for vertical control. The
   solve is exactly linear (no iteration needed), reuses the same
@@ -404,11 +410,9 @@ anything?" above.
   different, much simpler thing — just a fallback *std_dev*, i.e. an
   assumed random precision, for a blank observation row; it is not a
   systematic correction model and does not change any computed value.)
-* Standardized residuals are **internally studentized** — see
-  `docs/ENGINE.md` §7 for a specific, important limitation: in a
-  low-redundancy network, a sufficiently large single blunder can
-  partially mask itself by inflating the estimated variance factor. More
-  redundancy fixes this; a higher flag threshold does not.
+* One large blunder can also flag good observations near it, because the
+  error spreads through the network (Star\*Net does the same). Start with
+  the row marked "most likely cause", and re-run before excluding others.
 * A passing adjustment (converged, chi-square test passed, no flags) is
   a statement about internal consistency of the observations given their
   stated precisions. **It is not independent proof that the supplied

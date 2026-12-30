@@ -14,6 +14,7 @@ from engine.adjustment import AdjustmentEngine
 from engine.io_csv import build_level_network, parse_observations_csv, parse_points_csv
 from engine.leveling import LevelAdjustmentEngine, LevelObservation
 from engine.model import Network, Observation, ObservationType, Point, PointKind
+from engine.report import explain_adjustment
 from engine.traverse import parse_angle_value
 
 FIXED, FREE = PointKind.FIXED, PointKind.FREE
@@ -76,6 +77,20 @@ def test_2d_traverse_with_a_blunder_scales_precision_by_the_error_factor():
 
     result = AdjustmentEngine(net).run()
 
+    # Star*Net's StdRes column, by input line; it marks every one of them with "*".
+    std_res = {
+        "ang": {16: 1132.0, 17: 459.7, 18: 86.2, 19: 14.6, 20: 127.6, 21: 700.8, 24: 1019.4,
+                25: 1202.8, 26: 712.6, 27: 630.1, 28: 642.7},
+        "dist": {16: 129.3, 17: 1370.8, 18: 433.7, 19: 61.5, 20: 711.0, 24: 4394.9, 25: 13.0,
+                 26: 6442.7, 27: 901.4, 28: 129.3},
+    }
+    assert len(result.observations) == sum(len(rows) for rows in std_res.values())
+    for o in result.observations:
+        kind, line = o.id.split("_L")
+        assert o.standardized_residual.flagged
+        assert abs(o.standardized_residual.standardized_value) == pytest.approx(std_res[kind][int(line)], abs=0.06)
+    assert explain_adjustment(net, result).suspects == ["dist_L26"]
+
     chi2 = result.chi_square_test
     assert not chi2.passed and chi2.statistic > chi2.upper_critical
     assert chi2.statistic == pytest.approx(70057479.549, rel=1e-6)
@@ -92,7 +107,7 @@ def _turns(per_turn, n):
     return per_turn * math.sqrt(n)
 
 
-@pytest.mark.parametrize("fixed, observations, wss, expected", [
+@pytest.mark.parametrize("fixed, observations, wss, expected, std_res", [
     (
         {"BM1": 1.375},
         [
@@ -110,6 +125,7 @@ def _turns(per_turn, n):
             "129": (13.7200, 0.010000), "125": (39.6749, 0.016610), "130": (35.8522, 0.014828),
             "128": (25.5172, 0.015497), "126": (59.9408, 0.017480), "127": (44.4612, 0.017970),
         },
+        [0.0, 0.4, 0.5, 0.1, 0.7, 0.7, 0.1, 0.2, 0.2, 1.0, 0.1, 0.4, 0.5, 0.0],
     ),
     (
         {"P1": 107.5, "P5": 101.0},
@@ -119,9 +135,10 @@ def _turns(per_turn, n):
         ],
         3.081,
         {"P2": (106.1300, 0.035355), "P3": (102.5004, 0.043465), "P4": (105.2007, 0.034468)},
+        [0.6, 0.0, 1.0, 0.6, 0.0, 1.2],
     ),
 ])
-def test_leveling_networks(fixed, observations, wss, expected):
+def test_leveling_networks(fixed, observations, wss, expected, std_res):
     points = [Point(pid, None, None, elevation=z, elevation_kind=FIXED) for pid, z in fixed.items()]
     points += [Point(pid, None, None, elevation_kind=FREE) for pid in expected]
     network = build_level_network(
@@ -135,6 +152,10 @@ def test_leveling_networks(fixed, observations, wss, expected):
     for pid, (elevation, std_dev) in expected.items():
         assert result.points[pid].elevation == pytest.approx(elevation, abs=1e-4)
         assert result.points[pid].std_dev == pytest.approx(std_dev, abs=1e-6)
+    # Star*Net prints 0.0 where nothing checks an observation; Meridian says n/a (None).
+    values = [abs(o.standardized_residual.standardized_value or 0.0) for o in result.observations]
+    assert values == pytest.approx(std_res, abs=0.051)
+    assert not any(o.standardized_residual.flagged for o in result.observations)
 
 
 def test_precision_is_not_scaled_down_when_chi_square_fails_low():

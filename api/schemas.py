@@ -119,7 +119,7 @@ class TraverseRequest(BaseModel):
 
 
 class LevelNetworkIn(BaseModel):
-    points: list[PointIn]  # only entries with elevation_kind set participate; see engine/leveling.py
+    points: list[PointIn]  # see engine/io_csv.py build_level_network() for which take part
     observations: list[LevelObservationIn]
 
 
@@ -131,8 +131,7 @@ class LevelAdjustRequest(BaseModel):
 class LevelCsvImportRequest(BaseModel):
     """Unlike CsvImportRequest, there is no points-file half here: leveling
     observations always reference points that already exist in the
-    project's (shared) points list, with elevation_kind already set on
-    them. See engine/io_csv.py merge_level_import()."""
+    project's (shared) points list. See engine/io_csv.py merge_level_import()."""
     existing_points: list[PointIn] = []
     existing_level_observations: list[LevelObservationIn] = []
     level_observations_csv: str

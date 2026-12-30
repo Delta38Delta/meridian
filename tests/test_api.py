@@ -247,7 +247,7 @@ def test_level_network_import_then_adjust():
     assert result["points"]["P"]["elevation"] == pytest.approx(102.0, abs=1e-9)
 
 
-def test_level_network_import_rejects_point_without_elevation_kind():
+def test_level_network_import_accepts_point_without_elevation_kind():
     points = [
         {"id": "A", "easting": 0, "northing": 0, "elevation": 100.0, "elevation_kind": "fixed"},
         {"id": "P", "easting": 0, "northing": 0},  # no elevation_kind
@@ -257,5 +257,5 @@ def test_level_network_import_rejects_point_without_elevation_kind():
         "/api/level_network/import",
         json={"existing_points": points, "level_observations_csv": level_obs_csv},
     )
-    assert resp.status_code == 422
-    assert "not part of a leveling network" in resp.json()["detail"]["errors"][0]
+    assert resp.status_code == 200
+    assert [o["id"] for o in resp.json()["new_level_observations"]] == ["d1"]

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pytest
 
+from engine.io_csv import build_level_network
 from engine.leveling import (
     LevelAdjustmentEngine,
     LevelAdjustmentStatus,
@@ -17,7 +18,7 @@ from engine.leveling import (
 )
 from engine.model import Point, PointKind
 from engine.project import ProjectSettings
-from engine.report import generate_level_report
+from engine.report import explain_level_adjustment, generate_level_report
 
 
 def level_obs(oid, p_from, p_to, value, sigma=0.01, enabled=True):
@@ -159,12 +160,6 @@ def test_no_fixed_benchmark_at_all_is_reported_as_disconnected():
 # ---------------------------------------------------------------------------
 
 def test_blunder_is_flagged_and_not_removed():
-    # With a single free point, EVERY observation's leverage on its own
-    # residual is ~1/n (all legs are equal-weight measurements of the same
-    # one unknown) -- self-masking (see stats.py's module docstring) caps
-    # a lone blunder's standardized residual well under 3.0 unless overall
-    # redundancy is large enough to dilute that leverage; 20 good legs
-    # (confirmed empirically, not just asserted) is comfortably enough here.
     net = LevelNetwork()
     net.points["A"] = Point("A", 0.0, 0.0, elevation=0.0, elevation_kind=PointKind.FIXED)
     net.points["B"] = Point("B", 0.0, 0.0, elevation=20.0, elevation_kind=PointKind.FIXED)
@@ -186,9 +181,9 @@ def test_blunder_is_flagged_and_not_removed():
     assert blunder.standardized_residual.flagged
     assert abs(blunder.standardized_residual.standardized_value) > 3.0
 
-    for other in result.observations:
-        if other.id != "d_AP":
-            assert other.standardized_residual.flagged is False
+    # The blunder pulls P far enough that the good legs are flagged too
+    # (Star*Net does the same), but only d_AP is named as the cause.
+    assert explain_level_adjustment(result).suspects == ["d_AP"]
 
     assert result.chi_square_test.applicable
     assert result.chi_square_test.passed is False
@@ -362,3 +357,62 @@ def test_report_does_not_crash_when_an_observation_has_no_explicit_std_dev():
     assert result.status == LevelAdjustmentStatus.CONVERGED
     assert "(default)" in report
     assert "d_AP" in report
+
+
+def _abcd_network(benchmark_kind):
+    points = [Point("A", elevation=100.0, elevation_kind=benchmark_kind)]
+    points += [Point(pid) for pid in ("B", "C", "D", "UNUSED")]  # Elev. Kind left blank
+    rows = [
+        ("AB", "A", "B", 10.509, 0.006), ("BC", "B", "C", 5.360, 0.004), ("CD", "C", "D", -8.523, 0.005),
+        ("DA", "D", "A", -7.348, 0.003), ("BD", "B", "D", -3.167, 0.004), ("AC", "A", "C", 15.961, 0.008),
+    ]
+    return build_level_network(points, [LevelObservation(*row) for row in rows])
+
+
+def test_blank_elevation_kind_counts_as_free_when_the_point_is_leveled():
+    result = LevelAdjustmentEngine(_abcd_network(PointKind.FIXED)).run()
+    assert result.is_valid
+    assert set(result.points) == {"A", "B", "C", "D"}  # UNUSED takes no part
+    # Residuals published with this network (sign: computed - observed).
+    expected = {"AB": 0.0142, "BC": 0.0083, "CD": -0.0142, "DA": -0.0062, "BD": -0.0020, "AC": -0.0695}
+    for o in result.observations:
+        assert -o.residual == pytest.approx(expected[o.id], abs=1e-4)
+
+
+def test_leveling_without_any_benchmark_says_so():
+    result = LevelAdjustmentEngine(_abcd_network(None)).run()
+    assert not result.is_valid
+    assert "No benchmark" in result.message
+
+
+def _parallel_runs_report(*values):
+    points = [Point("A", elevation=100.0, elevation_kind=PointKind.FIXED), Point("B")]
+    rows = [LevelObservation(f"L{i}", "A", "B", v, 0.01) for i, v in enumerate(values, start=1)]
+    net = build_level_network(points, rows)
+    return generate_level_report(net, LevelAdjustmentEngine(net).run())
+
+
+def test_report_explains_a_failed_chi_square_test():
+    net = _abcd_network(PointKind.FIXED)
+    result = LevelAdjustmentEngine(net).run()
+    report = generate_level_report(net, result)
+    assert [o.id for o in result.observations if o.standardized_residual.flagged] == ["AC"]
+    assert "8.69  FLAGGED, most likely cause" in report
+    assert "Most likely cause: AC (residual 0.06953 m)." in report
+    assert "Without AC the statistic would be about 0.70, under the limit of 7.38." in report
+
+
+@pytest.mark.parametrize("values, expected", [
+    ((1.0, 1.0, 1.0, 1.0), "FAILED LOW"),
+    ((1.0, 1.1), "the data cannot show which observation is at fault"),
+    ((1.0, 1.02, 1.041), "Possible causes, most likely first: L3 (residual 0.02067 m), L1 (residual -0.02033 m)."),
+    ((1.0, 1.0, 1.1, 1.1), "but it does not explain the failure alone"),
+])
+def test_report_does_not_blame_one_observation_without_evidence(values, expected):
+    report = _parallel_runs_report(*values)
+    assert expected in report
+    assert "Most likely cause" not in report
+
+
+def test_report_has_no_failure_section_when_the_test_passes():
+    assert "Why the chi-square test failed" not in _parallel_runs_report(1.0, 1.01, 0.99)

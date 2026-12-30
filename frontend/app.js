@@ -4,9 +4,9 @@
 
 // Single source of truth for the version shown in both the page <title>
 // and the topbar's "#appVersion" span below -- no templating/build step
-// here, so bump this AND desktop/meridian.spec's two "1.6.0" strings
+// here, so bump this AND desktop/meridian.spec's two "1.7.1" strings
 // together on every release (see "Build the Mac app" in README.md).
-const MERIDIAN_VERSION = "1.6.0";
+const MERIDIAN_VERSION = "1.7.1";
 document.title = `Meridian v${MERIDIAN_VERSION} \u2014 Survey Network Adjustment`;
 document.getElementById("appVersion").textContent = `v${MERIDIAN_VERSION}`;
 
@@ -23,6 +23,7 @@ const state = {
   lastReport: "",
   lastLevelResult: null,
   lastLevelReport: "",
+  lastLevelFailure: null, // why the chi-square test failed: { lines, suspects }
 };
 
 const $ = (id) => document.getElementById(id);
@@ -79,21 +80,23 @@ function showMainApp() {
 // Results and reports on screen must never disagree with the settings: if
 // any setting changed since the last run, run again instead of leaving
 // numbers in the old unit (or confidence level) behind.
-function rerunIfSettingsChanged() {
+async function rerunIfSettingsChanged() {
+  const mode = plotMode;
   const now = JSON.stringify(allSettings());
   if (state.lastResult && state.lastRunSettings !== now) {
     state.lastResult = null;
     state.lastReport = "";
     $("resultsPanel").hidden = true;
-    runAdjustment();
+    await runAdjustment();
   }
   if (state.lastLevelResult && state.lastLevelRunSettings !== now) {
     state.lastLevelResult = null;
     state.lastLevelReport = "";
+    state.lastLevelFailure = null;
     $("levelResultsPanel").hidden = true;
-    runLevelAdjustment();
+    await runLevelAdjustment();
   }
-  renderPlot();
+  setPlotMode(mode);
 }
 
 function allSettings() {
@@ -278,6 +281,7 @@ $("clearBtn").addEventListener("click", () => {
   state.lastReport = "";
   state.lastLevelResult = null;
   state.lastLevelReport = "";
+  state.lastLevelFailure = null;
   showImportErrors([]);
   $("runErrors").textContent = "";
   $("resultsPanel").hidden = true;
@@ -433,7 +437,7 @@ function renderPointsTable() {
             title="Control std dev (constrained adjustment). Leave blank to hold this point exactly. Only applies to fixed points."
             placeholder="${isFixed ? "exact" : "n/a"}" ${isFixed ? "" : "disabled"}/></td>
       <td>
-        <select data-f="elevation_kind" title="Vertical control status for the separate leveling adjustment -- independent of Kind.">
+        <select data-f="elevation_kind" title="Vertical control status for the separate leveling adjustment -- independent of Kind. Blank: free if a leveling row uses this point.">
           <option value="" ${!p.elevation_kind ? "selected" : ""}>&ndash;</option>
           <option value="free" ${p.elevation_kind === "free" ? "selected" : ""}>free</option>
           <option value="fixed" ${p.elevation_kind === "fixed" ? "selected" : ""}>fixed</option>
@@ -659,6 +663,7 @@ function renderLevelObsTable() {
         if (f === "enabled") v = e.target.checked;
         o[f] = v;
         if (f === "enabled") renderLevelObsTable(); // toggle disabled styling
+        else renderPlot();
       });
     });
     tr.querySelector(".row-delete").addEventListener("click", () => {
@@ -667,6 +672,7 @@ function renderLevelObsTable() {
     });
     tbody.appendChild(tr);
   });
+  renderPlot();
 }
 
 $("addLevelObsBtn").addEventListener("click", () => {
@@ -743,10 +749,12 @@ async function runLevelAdjustment() {
 
   state.lastLevelResult = body.result;
   state.lastLevelReport = body.report;
-  renderLevelResults(body.result);
+  state.lastLevelFailure = body.failure;
+  renderLevelResults(body.result, body.failure);
+  setPlotMode("level");
 }
 
-function renderLevelResults(result) {
+function renderLevelResults(result, failure) {
   $("levelResultsPanel").hidden = false;
   const banner = $("levelStatusBanner");
   banner.className = "status-banner " + (result.is_valid ? "status-converged" : "status-invalid");
@@ -766,10 +774,10 @@ function renderLevelResults(result) {
   }
   $("levelStatsSummary").innerHTML = stats
     .map(([label, value]) => `<div class="stat-card"><div class="label">${label}</div><div class="value">${value}</div></div>`)
-    .join("") + chiSquareNoteHtml(result.chi_square_test);
+    .join("") + chiSquareNoteHtml(result.chi_square_test, failure);
 
   renderLevelResultsPointsTable(result);
-  renderLevelResultsObsTable(result);
+  renderLevelResultsObsTable(result, failure);
 }
 
 function renderLevelResultsPointsTable(result) {
@@ -792,10 +800,10 @@ function renderLevelResultsPointsTable(result) {
   });
 }
 
-function renderLevelResultsObsTable(result) {
+function renderLevelResultsObsTable(result, failure) {
   const table = $("levelResultsObsTable");
   table.querySelector("thead").innerHTML = `
-    <tr><th>ID</th><th>Observed</th><th>Computed</th><th>Residual</th><th>Std. resid.</th><th>Flag</th></tr>`;
+    <tr><th>ID</th><th>Observed</th><th>Computed</th><th>Residual</th><th title="Residual ÷ std dev, the same as Star*Net's StdRes">StdRes</th><th>Flag</th></tr>`;
   const tbody = table.querySelector("tbody");
   tbody.innerHTML = "";
   (result.observations || []).forEach((o) => {
@@ -812,12 +820,12 @@ function renderLevelResultsObsTable(result) {
       tbody.appendChild(tr);
       return;
     }
-    if (sr && sr.flagged) tr.className = "flagged";
+    if (flagPills(o, failure)) tr.className = "flagged";
     tr.innerHTML = `
       <td>${o.id}</td>
       <td>${fmt(o.observed_value, 5)}</td><td>${fmt(o.computed_value, 5)}</td><td>${fmt(o.residual, 5)}</td>
       <td>${sr && sr.standardized_value != null ? fmt(sr.standardized_value, 2) : "n/a"}</td>
-      <td>${sr && sr.flagged ? '<span class="flag-pill">FLAGGED</span>' : ""}</td>
+      <td>${flagPills(o, failure)}</td>
     `;
     tbody.appendChild(tr);
   });
@@ -913,11 +921,11 @@ async function runAdjustment() {
 
   state.lastResult = body.result;
   state.lastReport = body.report;
-  renderResults(body.result);
-  renderPlot();
+  renderResults(body.result, body.failure);
+  setPlotMode("map");
 }
 
-function renderResults(result) {
+function renderResults(result, failure) {
   $("resultsPanel").hidden = false;
   const banner = $("statusBanner");
   banner.className = "status-banner " + (result.is_valid ? "status-converged" : "status-invalid");
@@ -937,10 +945,10 @@ function renderResults(result) {
   }
   $("statsSummary").innerHTML = stats
     .map(([label, value]) => `<div class="stat-card"><div class="label">${label}</div><div class="value">${value}</div></div>`)
-    .join("") + chiSquareNoteHtml(result.chi_square_test);
+    .join("") + chiSquareNoteHtml(result.chi_square_test, failure);
 
   renderResultsPointsTable(result);
-  renderResultsObsTable(result);
+  renderResultsObsTable(result, failure);
 }
 
 function renderResultsPointsTable(result) {
@@ -971,10 +979,10 @@ function renderResultsPointsTable(result) {
   });
 }
 
-function renderResultsObsTable(result) {
+function renderResultsObsTable(result, failure) {
   const table = $("resultsObsTable");
   table.querySelector("thead").innerHTML = `
-    <tr><th>ID</th><th>Type</th><th>Observed</th><th>Computed</th><th>Residual</th><th>Std. resid.</th><th>Flag</th></tr>`;
+    <tr><th>ID</th><th>Type</th><th>Observed</th><th>Computed</th><th>Residual</th><th title="Residual ÷ std dev, the same as Star*Net's StdRes">StdRes</th><th>Flag</th></tr>`;
   const tbody = table.querySelector("tbody");
   tbody.innerHTML = "";
   (result.observations || []).forEach((o) => {
@@ -991,12 +999,12 @@ function renderResultsObsTable(result) {
       tbody.appendChild(tr);
       return;
     }
-    if (sr && sr.flagged) tr.className = "flagged";
+    if (flagPills(o, failure)) tr.className = "flagged";
     tr.innerHTML = `
       <td>${o.id}</td><td>${o.obs_type}</td>
       <td>${fmtObs(o, "observed_value")}</td><td>${fmtObs(o, "computed_value")}</td><td>${fmtObs(o, "residual")}</td>
       <td>${sr && sr.standardized_value != null ? fmt(sr.standardized_value, 2) : "n/a"}</td>
-      <td>${sr && sr.flagged ? '<span class="flag-pill">FLAGGED</span>' : ""}</td>
+      <td>${flagPills(o, failure)}</td>
     `;
     tbody.appendChild(tr);
   });
@@ -1008,13 +1016,25 @@ function chiSquareVerdict(cs) {
   const range = `Statistic ${fmt(cs.statistic, 2)}, expected between ${fmt(cs.lower_critical, 2)} and ${fmt(cs.upper_critical, 2)}.`;
   if (cs.passed) return { label: "PASSED", note: `${range} The residuals agree with the std devs you entered, so the std devs and ellipses below are not scaled.` };
   if (cs.statistic < cs.lower_critical) {
-    return { label: "FAILED LOW", note: `${range} The residuals are smaller than your std devs predict: the measurements agree better than you claimed. This does not point to a blunder; the std devs are probably too large. The std devs and ellipses below are not scaled.` };
+    return { label: "FAILED LOW", note: `The std devs and ellipses below are not scaled.` };
   }
-  return { label: "FAILED HIGH", note: `${range} The residuals are larger than your std devs predict: look for a blunder (check flagged rows), or std devs that are too small. The std devs and ellipses below have been scaled up to match.` };
+  return { label: "FAILED HIGH", note: `The std devs and ellipses below have been scaled up to match.` };
 }
 
-function chiSquareNoteHtml(cs) {
-  return cs && cs.applicable ? `<p class="chi-note">${chiSquareVerdict(cs).note}</p>` : "";
+// `failure` is the API's explanation of a failed test, the same text the report shows.
+function chiSquareNoteHtml(cs, failure) {
+  if (!cs || !cs.applicable) return "";
+  const { note } = chiSquareVerdict(cs);
+  if (!failure || !failure.lines.length) return `<p class="chi-note">${note}</p>`;
+  return `<p class="chi-note"><strong>Why the test failed</strong><br>${[...failure.lines, note].map(escHtml).join("<br>")}</p>`;
+}
+
+function flagPills(o, failure) {
+  const suspects = (failure && failure.suspects) || [];
+  const pills = [];
+  if (o.standardized_residual && o.standardized_residual.flagged) pills.push("FLAGGED");
+  if (suspects.includes(o.id)) pills.push(suspects.length === 1 ? "MOST LIKELY CAUSE" : "POSSIBLE CAUSE");
+  return pills.map((p) => `<span class="flag-pill">${p}</span>`).join(" ");
 }
 
 function fmtAngle(deg, digits) {
@@ -1156,7 +1176,25 @@ $("exportReportBtn").addEventListener("click", () => {
 // Network plot (plain SVG, no charting library)
 // ---------------------------------------------------------------------
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+const PLOT_W = 800, PLOT_H = 600;
 const plotView = { scale: 1, tx: 0, ty: 0 };
+
+// "map": points at their Easting/Northing. "level": the leveling network as
+// a diagram, for leveled points that have no horizontal position. Only
+// matters when both have something to show; otherwise the plot shows
+// whichever one does.
+let plotMode = "map";
+
+function setPlotMode(mode) {
+  if (mode !== plotMode) resetPlotView();
+  plotMode = mode;
+  renderPlot();
+}
+
+function hasPosition(p) {
+  return p.easting != null && p.northing != null;
+}
 
 function worldPoints() {
   // Prefer adjusted coordinates when a result is available; otherwise fall
@@ -1171,22 +1209,155 @@ function worldPoints() {
   return byId;
 }
 
+// Leveling rows whose two points are both in the Points table.
+function levelEdges() {
+  const known = new Set(state.points.map((p) => p.id));
+  return state.levelObservations.filter(
+    (o) => o.from_point !== o.to_point && known.has(o.from_point) && known.has(o.to_point)
+  );
+}
+
 function renderPlot() {
+  const edges = levelEdges();
+  const leveled = new Set(edges.flatMap((o) => [o.from_point, o.to_point]));
+  const levelPoints = state.points.filter((p) => p.id && (leveled.has(p.id) || p.elevation_kind));
+  const hasMap = state.points.some(hasPosition);
+  const hasDiagram = levelPoints.some((p) => !hasPosition(p));
+  const mode = hasMap && hasDiagram ? plotMode : hasDiagram ? "level" : "map";
+
+  $("plotModeLabel").hidden = !(hasMap && hasDiagram);
+  $("plotMode").value = mode;
+  $("ellipseControl").hidden = mode === "level";
+  $("networkPlot").innerHTML = "";
+  if (mode === "level") renderLevelDiagram(levelPoints, edges);
+  else renderMap(edges);
+}
+
+// Spread the points around an oval in table order, starting top left (so
+// four points sit at the corners of a rectangle), then swap pairs while
+// that shortens the lines. The positions mean nothing.
+function levelDiagramOrder(ids, edges) {
+  const order = [...ids], n = order.length;
+  if (n > 40) return order;
+  const at = Object.fromEntries(order.map((id, i) => [id, i]));
+  const length = () => edges.reduce((sum, o) => {
+    const d = Math.abs(at[o.from_point] - at[o.to_point]);
+    return sum + Math.min(d, n - d);
+  }, 0);
+  const swap = (i, j) => {
+    [order[i], order[j]] = [order[j], order[i]];
+    at[order[i]] = i; at[order[j]] = j;
+  };
+  let best = length();
+  for (let improved = true; improved;) {
+    improved = false;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        swap(i, j);
+        const now = length();
+        if (now < best) { best = now; improved = true; } else swap(i, j);
+      }
+    }
+  }
+  return order;
+}
+
+function svgEl(name, attrs, text) {
+  const el = document.createElementNS(SVG_NS, name);
+  Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, v));
+  if (text != null) el.textContent = text;
+  return el;
+}
+
+function renderLevelDiagram(points, edges) {
+  const n = points.length;
+  const start = -Math.PI / 2 - Math.PI / n;
+  const pos = {};
+  levelDiagramOrder(points.map((p) => p.id), edges).forEach((id, i) => {
+    const angle = start + (2 * Math.PI * i) / n;
+    pos[id] = [PLOT_W / 2 + 290 * Math.cos(angle), PLOT_H / 2 + 230 * Math.sin(angle)];
+  });
+  const suspects = (state.lastLevelFailure && state.lastLevelFailure.suspects) || [];
+  const world = svgEl("g", { id: "worldGroup" });
+
+  const seen = {}; // repeated runs between the same two points: spread their labels along the line
+  edges.forEach((o) => {
+    const [x1, y1] = pos[o.from_point], [x2, y2] = pos[o.to_point];
+    const off = o.enabled === false;
+    const color = off ? "#9aa5ad" : suspects.includes(o.id) ? "#b3261e" : OBS_COLORS.leveling;
+    const line = { x1, y1, x2, y2, stroke: color, "stroke-width": color === "#b3261e" ? 3 : 1.6 };
+    if (off) line["stroke-dasharray"] = "5 5";
+    world.appendChild(svgEl("line", line));
+
+    const pair = [o.from_point, o.to_point].sort().join("\n");
+    const k = (seen[pair] = (seen[pair] || 0) + 1);
+    const forward = o.from_point < o.to_point;
+    const along = Math.min(0.34 + 0.14 * (k - 1), 0.9); // off-centre, so crossing lines don't share a spot
+    const t = k > 1 && !forward ? 1 - along : along;
+    const x = x1 + (x2 - x1) * t, y = y1 + (y2 - y1) * t;
+    const deg = (Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI;
+    world.appendChild(svgEl("path", {
+      d: "M8,0 L-6,-5 L-6,5 Z", fill: color, transform: `translate(${x},${y}) rotate(${deg})`,
+    }));
+    const value = Number.isFinite(o.value) ? `${o.value > 0 ? "+" : ""}${o.value.toFixed(4).replace(/0$/, "")}` : "";
+    world.appendChild(svgEl("text", {
+      x: x + 10, y: y - 10, "font-size": 12, fill: color,
+      stroke: "#fcfdfd", "stroke-width": 4, "paint-order": "stroke",
+    }, `${o.id}  ${value}`));
+  });
+
+  const adjusted = (state.lastLevelResult && state.lastLevelResult.points) || {};
+  points.forEach((p) => {
+    const [x, y] = pos[p.id];
+    world.appendChild(pointMarker(x, y, p.elevation_kind === "fixed"));
+    const elevation = adjusted[p.id] ? adjusted[p.id].elevation : p.elevation;
+    // Labels go on the outer side of the oval, clear of the lines.
+    const dx = x - PLOT_W / 2, above = y < PLOT_H / 2;
+    const beside = Math.abs(dx) > 100;
+    const at = {
+      x: x + (beside ? Math.sign(dx) * 12 : 0),
+      "text-anchor": !beside ? "middle" : dx < 0 ? "end" : "start",
+      fill: "#1a2228", stroke: "#fcfdfd", "stroke-width": 4, "paint-order": "stroke",
+    };
+    const top = beside ? y - 3 : above ? y - 27 : y + 22;
+    world.appendChild(svgEl("text", { ...at, y: top, "font-size": 14, "font-weight": 600 }, p.id));
+    if (elevation != null && elevation !== "") {
+      world.appendChild(svgEl("text", { ...at, y: top + 15, "font-size": 12 },
+        `${Number(elevation).toFixed(4)} ${linearUnit()}`));
+    }
+  });
+
+  $("networkPlot").appendChild(world);
+  applyViewTransform();
+  setLegend([
+    ["Fixed benchmark", "#103049"], ["Free point", "#1b8a8a"],
+    ["Leveling run (arrow: From → To)", OBS_COLORS.leveling],
+    ...(suspects.length ? [["Likely cause of the failed test", "#b3261e"]] : []),
+    ...(edges.some((o) => o.enabled === false) ? [["Not used", "#9aa5ad"]] : []),
+  ], ["Diagram only: positions are not to scale"]);
+}
+
+function pointMarker(x, y, fixed) {
+  return fixed
+    ? svgEl("rect", { x: x - 5, y: y - 5, width: 10, height: 10, fill: "#103049" })
+    : svgEl("circle", { cx: x, cy: y, r: 4, fill: "#1b8a8a" });
+}
+
+function renderMap(edges) {
   const svg = $("networkPlot");
-  svg.innerHTML = "";
   const pts = worldPoints();
   // A point used only in the separate Leveling network (no Easting/Northing
   // at all -- see Point.easting in engine/model.py) has no horizontal
   // position to plot. Without this filter, its null coordinates coerce to 0
   // in the Math.min/max below and badly skew the plot's bounds for every
   // other point.
-  const ids = Object.keys(pts).filter((id) => pts[id].easting != null && pts[id].northing != null);
+  const ids = Object.keys(pts).filter((id) => hasPosition(pts[id]));
   if (ids.length === 0) {
     renderLegend([]);
     return;
   }
 
-  const W = 800, H = 600, MARGIN = 50;
+  const W = PLOT_W, H = PLOT_H, MARGIN = 50;
   const es = ids.map((id) => pts[id].easting);
   const ns = ids.map((id) => pts[id].northing);
   const minE = Math.min(...es), maxE = Math.max(...es);
@@ -1199,7 +1370,7 @@ function renderPlot() {
     return [MARGIN + (e - minE) * scale, H - MARGIN - (n - minN) * scale]; // flip N so north is "up"
   }
 
-  const svgns = "http://www.w3.org/2000/svg";
+  const svgns = SVG_NS;
   const world = document.createElementNS(svgns, "g");
   world.setAttribute("id", "worldGroup");
 
@@ -1223,6 +1394,16 @@ function renderPlot() {
       obsGroup.appendChild(line);
     });
   });
+  const mapEdges = edges.filter((o) => hasPosition(pts[o.from_point]) && hasPosition(pts[o.to_point]));
+  mapEdges.forEach((o) => {
+    const [x1, y1] = toScreen(pts[o.from_point].easting, pts[o.from_point].northing);
+    const [x2, y2] = toScreen(pts[o.to_point].easting, pts[o.to_point].northing);
+    // Dashed, so a distance measured along the same line still shows through.
+    obsGroup.appendChild(svgEl("line", {
+      x1, y1, x2, y2, stroke: o.enabled === false ? "#9aa5ad" : OBS_COLORS.leveling,
+      "stroke-width": 1.8, "stroke-dasharray": "6 6",
+    }));
+  });
   world.appendChild(obsGroup);
 
   // Points (drawn before ellipses, so a small ellipse near marker size is
@@ -1231,18 +1412,7 @@ function renderPlot() {
     const p = pts[id];
     const [x, y] = toScreen(p.easting, p.northing);
     const g = document.createElementNS(svgns, "g");
-    if (p.kind === "fixed") {
-      const rect = document.createElementNS(svgns, "rect");
-      rect.setAttribute("x", x - 5); rect.setAttribute("y", y - 5);
-      rect.setAttribute("width", 10); rect.setAttribute("height", 10);
-      rect.setAttribute("fill", "#103049");
-      g.appendChild(rect);
-    } else {
-      const circle = document.createElementNS(svgns, "circle");
-      circle.setAttribute("cx", x); circle.setAttribute("cy", y); circle.setAttribute("r", 4);
-      circle.setAttribute("fill", "#1b8a8a");
-      g.appendChild(circle);
-    }
+    g.appendChild(pointMarker(x, y, p.kind === "fixed"));
     const label = document.createElementNS(svgns, "text");
     label.setAttribute("x", x + 8); label.setAttribute("y", y - 8);
     label.setAttribute("font-size", "12"); label.setAttribute("fill", "#1a2228");
@@ -1277,20 +1447,24 @@ function renderPlot() {
 
   svg.appendChild(world);
   applyViewTransform();
-  renderLegend(ids.some((id) => pts[id].error_ellipse) ? [`ellipses magnified ${ellipseScale}× relative to the network — not true scale`] : []);
+  renderLegend(ids.some((id) => pts[id].error_ellipse) ? [`ellipses magnified ${ellipseScale}× relative to the network — not true scale`] : [], mapEdges.length > 0);
 }
 
-const OBS_COLORS = { distance: "#1b8a8a", azimuth: "#b3261e", angle: "#8a6d1b" };
+const OBS_COLORS = { distance: "#1b8a8a", azimuth: "#b3261e", angle: "#8a6d1b", leveling: "#6a4fb3" };
 
-function renderLegend(extraNotes) {
-  const items = [
-    ["Fixed point", "#103049", "square"],
-    ["Free point", "#1b8a8a", "circle"],
-    ["Distance obs.", OBS_COLORS.distance, "line"],
-    ["Azimuth obs.", OBS_COLORS.azimuth, "line"],
-    ["Angle obs.", OBS_COLORS.angle, "line"],
-    ["Error ellipse (exaggerated)", "#b3261e", "line"],
-  ];
+function renderLegend(extraNotes, hasLeveling) {
+  setLegend([
+    ["Fixed point", "#103049"],
+    ["Free point", "#1b8a8a"],
+    ["Distance obs.", OBS_COLORS.distance],
+    ["Azimuth obs.", OBS_COLORS.azimuth],
+    ["Angle obs.", OBS_COLORS.angle],
+    ...(hasLeveling ? [["Leveling run (dashed)", OBS_COLORS.leveling]] : []),
+    ["Error ellipse (exaggerated)", "#b3261e"],
+  ], extraNotes);
+}
+
+function setLegend(items, extraNotes) {
   $("plotLegend").innerHTML =
     items.map(([label, color]) => `<span class="legend-item"><span class="legend-swatch" style="background:${color}"></span>${label}</span>`).join("") +
     extraNotes.map((n) => `<span class="legend-item">⚠ ${n}</span>`).join("");
@@ -1308,10 +1482,13 @@ function applyViewTransform() {
   if (world) world.setAttribute("transform", `translate(${plotView.tx},${plotView.ty}) scale(${plotView.scale})`);
 }
 
-$("resetViewBtn").addEventListener("click", () => {
+function resetPlotView() {
   plotView.scale = 1; plotView.tx = 0; plotView.ty = 0;
   applyViewTransform();
-});
+}
+
+$("resetViewBtn").addEventListener("click", resetPlotView);
+$("plotMode").addEventListener("change", (e) => setPlotMode(e.target.value));
 
 (function setupPanZoom() {
   const svg = $("networkPlot");

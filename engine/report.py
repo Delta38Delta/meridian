@@ -8,11 +8,13 @@ datum-deficient result as "adjusted coordinates".
 
 from __future__ import annotations
 
-from .adjustment import AdjustmentResult, AdjustmentStatus
+from dataclasses import dataclass, field
+
+from .adjustment import AdjustmentEngine, AdjustmentResult, AdjustmentStatus
 from .leveling import LevelAdjustmentResult, LevelAdjustmentStatus, LevelNetwork
 from .model import Network, ObservationType, PointKind
 from .project import AngularDisplayUnit, LinearUnit, format_dms
-from .stats import ChiSquareTestResult, precision_scale
+from .stats import ChiSquareTestResult, global_chi_square_test, precision_scale
 
 _OBS_LABEL = {
     ObservationType.DISTANCE: "Distance",
@@ -57,15 +59,121 @@ def _precision_note(result) -> str:
 def _chi_square_verdict(cs: ChiSquareTestResult) -> str:
     if cs.passed:
         return "PASSED -- consistent with stated observation precisions"
+    side = "LOW" if cs.statistic < cs.lower_critical else "HIGH"
+    return f"FAILED {side} -- see 'Why the chi-square test failed' at the top"
+
+
+@dataclass
+class FailureExplanation:
+    """Why a chi-square test failed, for the report and the results screen."""
+
+    lines: list[str] = field(default_factory=list)     # empty: the test passed or was not run
+    suspects: list[str] = field(default_factory=list)  # 1 id: the likely cause; 2-3: possible causes
+
+
+def _explain_failure(result, residual_text, retest=None) -> FailureExplanation:
+    """residual_text(obr) formats a residual with its unit.
+
+    Leaving one observation out lowers the weighted sum of squares by
+    v^2/qvv (StandardizedResidual.wss_drop). That is exact for leveling, which is linear. In 2D a large blunder makes it
+    badly wrong, so there it only picks the leading candidates, and
+    retest(observation_id) re-runs the adjustment without each of them."""
+    cs = result.chi_square_test
+    if cs is None or not cs.applicable or cs.passed:
+        return FailureExplanation()
     if cs.statistic < cs.lower_critical:
-        return (
-            "FAILED LOW -- residuals are smaller than the stated precisions predict: the observations agree "
-            "better than claimed. This does not point to a blunder; the std devs are probably too large"
-        )
-    return (
-        "FAILED HIGH -- residuals are larger than the stated precisions predict (check for blunders or "
-        "std devs that are too small)"
-    )
+        return FailureExplanation([
+            f"FAILED LOW: the statistic is {cs.statistic:.2f}, below the lower limit of {cs.lower_critical:.2f}.",
+            "The observations agree better than their std devs say they should.",
+            "This does not point to a blunder. The std devs you entered are probably too large.",
+        ])
+
+    lines = [
+        f"FAILED HIGH: the statistic is {cs.statistic:.2f}, above the upper limit of {cs.upper_critical:.2f}.",
+        "The observations disagree by more than their std devs allow.",
+    ]
+    dof = cs.degrees_of_freedom - 1
+    if dof == 0:
+        return FailureExplanation(lines + [
+            "With only 1 degree of freedom, the data cannot show which observation is at fault.",
+            "Check them all, or add another observation.",
+        ])
+
+    without = []  # (test result with this observation left out, observation), smallest statistic first
+    for obr in result.observations:
+        sr = obr.standardized_residual
+        if obr.enabled and sr and sr.wss_drop is not None:
+            wss = max(cs.statistic - sr.wss_drop, 0.0)
+            test = global_chi_square_test(wss, dof, cs.alpha)
+            without.append((test, obr))
+    without.sort(key=lambda item: item[0].statistic)
+    if retest:
+        # 4 is enough to tell "one", "two or three" and "none stands out" apart.
+        without[:4] = [(retest(obr.id) or test, obr) for test, obr in without[:4]]
+        without.sort(key=lambda item: item[0].statistic)
+    suspects = [(test, obr) for test, obr in without if test.statistic <= test.upper_critical]
+
+    if len(suspects) == 1:
+        test, obr = suspects[0]
+        lines += [
+            f"Most likely cause: {obr.id} (residual {residual_text(obr)}).",
+            f"Without {obr.id} the statistic would be about {test.statistic:.2f}, under the limit of "
+            f"{test.upper_critical:.2f}.",
+            "No other single observation explains the failure.",
+            f"Check {obr.id} against the field notes before excluding it.",
+        ]
+    elif 2 <= len(suspects) <= 3:
+        names = ", ".join(f"{obr.id} (residual {residual_text(obr)})" for _, obr in suspects)
+        lines += [
+            f"Possible causes, most likely first: {names}.",
+            "Leaving out any one of these would bring the statistic under the limit, so check each of them.",
+        ]
+    elif suspects:
+        lines.append("No single observation stands out. The std devs may be slightly too small.")
+    elif without:
+        test, obr = without[0]
+        lines += [
+            f"Largest effect: {obr.id} (residual {residual_text(obr)}), but it does not explain the failure alone.",
+            f"Without it the statistic would still be about {test.statistic:.2f}, over the limit of "
+            f"{test.upper_critical:.2f}.",
+            "Look for more than one bad observation, or std devs that are too small.",
+        ]
+    return FailureExplanation(lines, [obr.id for _, obr in suspects] if len(suspects) <= 3 else [])
+
+
+def explain_adjustment(
+    network: Network,
+    result: AdjustmentResult,
+    angular_display_unit: AngularDisplayUnit = AngularDisplayUnit.DMS,
+    linear_unit: LinearUnit = LinearUnit.METERS,
+    engine: AdjustmentEngine | None = None,
+) -> FailureExplanation:
+    """engine: the one that produced `result`, needed if it used non-default settings."""
+    def residual_text(obr):
+        text = _fmt_obs_value(obr.residual, obr.obs_type, angular_display_unit)
+        if obr.obs_type == ObservationType.DISTANCE:
+            return f"{text} {linear_unit.value}"
+        return text if angular_display_unit == AngularDisplayUnit.DMS else f"{text} deg"
+
+    return _explain_failure(result, residual_text, (engine or AdjustmentEngine(network)).chi_square_without)
+
+
+def explain_level_adjustment(
+    result: LevelAdjustmentResult, linear_unit: LinearUnit = LinearUnit.METERS
+) -> FailureExplanation:
+    return _explain_failure(result, lambda obr: f"{obr.residual:.5f} {linear_unit.value}")
+
+
+def _failure_section(explanation: FailureExplanation) -> list[str]:
+    return ["-- Why the chi-square test failed --", *explanation.lines, ""] if explanation.lines else []
+
+
+def _flag_text(obr, explanation: FailureExplanation) -> str:
+    sr = obr.standardized_residual
+    parts = ["FLAGGED"] if sr and sr.flagged else []
+    if obr.id in explanation.suspects:
+        parts.append("most likely cause" if len(explanation.suspects) == 1 else "possible cause")
+    return ", ".join(parts)
 
 
 def generate_report(
@@ -75,7 +183,11 @@ def generate_report(
     project_name: str = "",
     angular_display_unit: AngularDisplayUnit = AngularDisplayUnit.DMS,
     linear_unit: LinearUnit = LinearUnit.METERS,
+    explanation: FailureExplanation | None = None,
 ) -> str:
+    """explanation: from explain_adjustment(); worked out here if not given."""
+    if explanation is None:
+        explanation = explain_adjustment(network, result, angular_display_unit, linear_unit)
     lines: list[str] = []
     w = lines.append
 
@@ -90,6 +202,8 @@ def generate_report(
     w(f"Status: {result.status.value}")
     w(f"Message: {result.message}")
     w("")
+
+    lines += _failure_section(explanation)
 
     w("-- Input points --")
     w(f"{'id':<15}{'kind':<8}{'easting':>14}{'northing':>14}{'ctrl std':>10}  description")
@@ -201,7 +315,7 @@ def generate_report(
     w("")
 
     w("-- Adjusted observations and residuals --")
-    w(f"{'id':<15}{'type':<15}{'observed':>14}{'computed':>14}{'residual':>15}{'std.resid':>12}  flag")
+    w(f"{'id':<15}{'type':<15}{'observed':>14}{'computed':>14}{'residual':>15}{'StdRes':>12}  flag")
     for obr in result.observations:
         observed_str = _fmt_obs_value(obr.observed_value, obr.obs_type, angular_display_unit)
         computed_str = _fmt_obs_value(obr.computed_value, obr.obs_type, angular_display_unit)
@@ -214,7 +328,7 @@ def generate_report(
             continue
         sr = obr.standardized_residual
         std_val = _fmt(sr.standardized_value, 2) if sr else "n/a"
-        flag = "FLAGGED" if (sr and sr.flagged) else ""
+        flag = _flag_text(obr, explanation)
         w(
             f"{obr.id:<15}{_OBS_LABEL[obr.obs_type]:<15}{observed_str:>14}"
             f"{computed_str:>14}{residual_str:>15}{std_val:>12}  {flag}"
@@ -261,12 +375,15 @@ def generate_level_report(
     title: str = "Leveling Network Adjustment Report",
     project_name: str = "",
     linear_unit: LinearUnit = LinearUnit.METERS,
+    explanation: FailureExplanation | None = None,
 ) -> str:
     """Report for the separate 1D differential-leveling adjustment
     (engine/leveling.py) -- same traceability intent as generate_report
     above, reshaped for a single scalar unknown (elevation) per point
     instead of (E, N), and with no iteration/convergence history (this
     solve is exactly linear, not iterative -- see leveling.py)."""
+    if explanation is None:
+        explanation = explain_level_adjustment(result, linear_unit)
     lines: list[str] = []
     w = lines.append
 
@@ -280,6 +397,7 @@ def generate_level_report(
     w(f"Status: {result.status.value}")
     w(f"Message: {result.message}")
     w("")
+    lines += _failure_section(explanation)
 
     w("-- Input points (leveling network) --")
     w(f"{'id':<15}{'elev. kind':<12}{'elevation':>14}{'ctrl std':>10}  description")
@@ -361,7 +479,7 @@ def generate_level_report(
     w("")
 
     w("-- Adjusted observations and residuals --")
-    w(f"{'id':<15}{'observed':>14}{'computed':>14}{'residual':>12}{'std.resid':>12}  flag")
+    w(f"{'id':<15}{'observed':>14}{'computed':>14}{'residual':>12}{'StdRes':>12}  flag")
     for obr in result.observations:
         if not obr.enabled:
             w(
@@ -371,7 +489,7 @@ def generate_level_report(
             continue
         sr = obr.standardized_residual
         std_val = _fmt(sr.standardized_value, 2) if sr else "n/a"
-        flag = "FLAGGED" if (sr and sr.flagged) else ""
+        flag = _flag_text(obr, explanation)
         w(
             f"{obr.id:<15}{obr.observed_value:>14.5f}{obr.computed_value:>14.5f}"
             f"{obr.residual:>12.5f}{std_val:>12}  {flag}"

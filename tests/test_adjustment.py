@@ -201,10 +201,6 @@ def test_blunder_is_flagged_and_not_removed():
     # Blunder: off by 50 standard deviations.
     net.add_observation(dist_obs("d_CP", "C", "P", true_d_cp + 50 * sigma_d, sigma_d))
     net.add_observation(dist_obs("d_DP", "D", "P", true_d_dp, sigma_d))
-    # Azimuth observations too, so redundancy is high enough that this one
-    # blunder cannot inflate the estimated variance factor enough to mask
-    # itself (a known weakness of internally-studentized residuals under
-    # very low redundancy -- see docs/ENGINE.md section 5).
     sigma_a = 2.0
     net.add_observation(az_obs("az_AP", "A", "P", true_azimuth_deg(0, 0, *true_p), sigma_a))
     net.add_observation(az_obs("az_BP", "B", "P", true_azimuth_deg(100, 0, *true_p), sigma_a))
@@ -212,11 +208,7 @@ def test_blunder_is_flagged_and_not_removed():
     net.add_observation(az_obs("az_DP", "D", "P", true_azimuth_deg(0, 100, *true_p), sigma_a))
 
     # A second, independent epoch of entirely good observations (all consistent
-    # with true_p), so that the one blundered observation is a small fraction
-    # of total redundancy rather than dominating the whole weighted sum of
-    # squares -- otherwise a single outlier can inflate the *estimated*
-    # variance factor enough to mask itself (self-masking is a known limit of
-    # internally-studentized residuals at low redundancy).
+    # with true_p), so that the blunder moves P too little to flag them.
     net.add_observation(dist_obs("d_AP2", "A", "P", true_d_ap, sigma_d))
     net.add_observation(dist_obs("d_BP2", "B", "P", true_d_bp, sigma_d))
     net.add_observation(dist_obs("d_DP2", "D", "P", true_d_dp, sigma_d))

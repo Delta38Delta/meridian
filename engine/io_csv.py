@@ -40,8 +40,8 @@ points.csv columns:
   - elevation_kind: optional, "fixed" or "free" (case-insensitive). VERTICAL
     control status, read ONLY by the separate 1D leveling adjustment
     (engine/leveling.py) -- entirely independent of `kind` above. Blank
-    (the default): this point does not participate in any leveling
-    adjustment at all.
+    (the default): free if a leveling observation uses this point,
+    otherwise it takes no part in the leveling adjustment.
   - elevation_std_dev: optional, in the project's linear unit. Same
     constrained-control meaning as std_dev, but for elevation_kind=fixed.
 
@@ -67,7 +67,8 @@ level_observations.csv columns: id, from_point, to_point, value, std_dev, note, 
     difference (see LevelObservation's docstring) -- in the project's
     linear unit, with std_dev in the same unit (no std_dev_unit column:
     there is no angular quantity here). from_point/to_point must each
-    have elevation_kind set (fixed or free) in points.csv. enabled behaves
+    be in points.csv, with elevation_kind=fixed on at least one benchmark
+    (blank counts as free). enabled behaves
     exactly as in observations.csv above.
 """
 
@@ -75,7 +76,7 @@ from __future__ import annotations
 
 import csv
 import io
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .leveling import LevelNetwork, LevelObservation
 from .model import AngleUnit, Network, Observation, ObservationType, Point, PointKind
@@ -430,16 +431,20 @@ def parse_level_observations_csv(text: str) -> tuple[list[LevelObservation], lis
 
 
 def build_level_network(points: list[Point], observations: list[LevelObservation]) -> LevelNetwork:
-    """Like build_network, but for the separate 1D leveling adjustment: only
-    points with elevation_kind set (fixed/free) participate, and there is no
-    "must have a fixed point" check here -- LevelAdjustmentEngine.run()
-    already reports NO_FREE_POINTS/INSUFFICIENT_OBSERVATIONS/DISCONNECTED_NETWORK
-    itself, so this stays a thin assembly step, not a duplicate validator."""
+    """Like build_network, but for the separate 1D leveling adjustment. A
+    point takes part if it has elevation_kind set, or if a leveling
+    observation uses it -- in which case a blank elevation_kind means free.
+    There is no "must have a fixed point" check here --
+    LevelAdjustmentEngine.run() reports that itself, so this stays a thin
+    assembly step, not a duplicate validator."""
     errors: list[str] = []
     network = LevelNetwork()
+    observed = {pid for o in observations for pid in (o.from_point, o.to_point)}
     for p in points:
         if p.elevation_kind is not None:
             network.points[p.id] = p
+        elif p.id in observed:
+            network.points[p.id] = replace(p, elevation_kind=PointKind.FREE)
 
     for o in observations:
         try:
@@ -554,10 +559,7 @@ def merge_import(
     delta_z rows (obs_type=delta_z) -- see _split_observations_by_kind --
     in which case the delta_z rows are validated and returned as NEW level
     observations instead, exactly as if they had been imported separately
-    through the Leveling panel (see merge_level_import). A delta_z row
-    still requires its referenced points to already have elevation_kind
-    set (fixed/free) -- via the Points table or points.csv -- same as the
-    dedicated leveling importer.
+    through the Leveling panel (see merge_level_import).
     """
     if not points_csv_text.strip() and not observations_csv_text.strip():
         raise NetworkValidationError(["Nothing to import -- provide a points CSV, an observations CSV, or both."])
@@ -608,14 +610,8 @@ def merge_import(
                     errors.append(f"observations.csv: observation id '{lo.id}' already exists in the project")
                     continue
                 for pid in (lo.from_point, lo.to_point):
-                    point = known_points.get(pid)
-                    if point is None:
+                    if pid not in known_points:
                         errors.append(f"observations.csv ({lo.id}): references unknown point id '{pid}'")
-                    elif point.elevation_kind is None:
-                        errors.append(
-                            f"observations.csv ({lo.id}): point '{pid}' has no elevation_kind set (fixed/free) "
-                            "-- it is not part of a leveling network (set it in the Points table or points.csv)"
-                        )
                 new_level_observations.append(lo)
                 known_level_obs_ids.add(lo.id)
 
@@ -631,10 +627,8 @@ def merge_level_import(
 ) -> tuple[list[LevelObservation], list[str]]:
     """Like merge_import, but for the separate leveling adjustment: there is
     no points-file half here -- leveling observations always reference
-    points that already exist in the project's (shared) points list, with
-    elevation_kind already set on them via the Points table or points.csv
-    (see merge_import/parse_points_csv). Returns only the NEW level
-    observations to add."""
+    points that already exist in the project's (shared) points list.
+    Returns only the NEW level observations to add."""
     if not level_observations_csv_text.strip():
         raise NetworkValidationError(["Nothing to import -- provide a level observations CSV."])
 
@@ -649,14 +643,8 @@ def merge_level_import(
             errors.append(f"level_observations.csv: observation id '{o.id}' already exists in the project")
             continue
         for pid in (o.from_point, o.to_point):
-            point = known_points.get(pid)
-            if point is None:
+            if pid not in known_points:
                 errors.append(f"level_observations.csv ({o.id}): references unknown point id '{pid}'")
-            elif point.elevation_kind is None:
-                errors.append(
-                    f"level_observations.csv ({o.id}): point '{pid}' has no elevation_kind set "
-                    "(fixed/free) -- it is not part of a leveling network"
-                )
         new_observations.append(o)
         known_obs_ids.add(o.id)
 

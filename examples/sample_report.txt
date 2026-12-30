@@ -7,6 +7,14 @@ Angles: DDD-MM-SS
 Status: converged
 Message: Converged in 4 iteration(s).
 
+-- Why the chi-square test failed --
+FAILED HIGH: the statistic is 61.42, above the upper limit of 23.34.
+The observations disagree by more than their std devs allow.
+Most likely cause: d_DA_blunder (residual 0.06508 m).
+Without d_DA_blunder the statistic would be about 9.05, under the limit of 21.92.
+No other single observation explains the failure.
+Check d_DA_blunder against the field notes before excluding it.
+
 -- Input points --
 id             kind           easting      northing  ctrl std  description
 A              fixed        1000.0000     1000.0000            control monument
@@ -62,25 +70,25 @@ E              free            999.9989     1120.0049    -10.0011     10.0049   
   E: semi-major=0.0293, semi-minor=0.0082, azimuth of major axis=002-56-55.28, confidence=95%
 
 -- Adjusted observations and residuals --
-id             type                 observed      computed       residual   std.resid  flag
-az_AB          Azimuth          090-00-03.86  090-00-00.00   000-00-03.86        0.57  
-d_BC           Distance             85.45453      85.45742       -0.00289       -0.15  
-d_CD           Distance            106.30212     106.29645        0.00567        0.30  
-d_DE           Distance             89.43507      89.45509       -0.02002       -1.06  
-d_EA           Distance            119.98908     120.00487       -0.01579       -0.82  
-ang_B          Angle            110-33-21.86  110-33-22.06  -000-00-00.20       -0.04  
-ang_C          Angle            118-15-25.84  118-15-27.58  -000-00-01.74       -0.53  
-ang_D          Angle            104-37-10.84  104-37-11.75  -000-00-00.91       -0.28  
-ang_E          Angle            116-33-54.78  116-33-56.74  -000-00-01.96       -0.60  
-d_AC           Distance            170.00133     170.01313       -0.01180       -0.56  
-d_BD           Distance            164.92969     164.93377       -0.00408       -0.20  
-d_CE           Distance            155.23261     155.24588       -0.01327       -0.60  
-d_AB           Distance            120.00005     120.00000        0.00005        0.00  
-d_AD           Distance            178.88479     178.90036       -0.01556       -0.76  
-d_BE           Distance            169.69057     169.70984       -0.01927       -0.92  
-ang_A          Angle            090-00-01.61  090-00-01.87  -000-00-00.26       -0.08  
-ang_B2         Angle            249-26-39.20  249-26-37.94   000-00-01.26        0.25  
-d_DA_blunder   Distance            178.96544     178.90036        0.06508        3.20  FLAGGED
+id             type                 observed      computed       residual      StdRes  flag
+az_AB          Azimuth          090-00-03.86  090-00-00.00   000-00-03.86        1.29  
+d_BC           Distance             85.45453      85.45742       -0.00289       -0.29  
+d_CD           Distance            106.30212     106.29645        0.00567        0.57  
+d_DE           Distance             89.43507      89.45509       -0.02002       -2.00  
+d_EA           Distance            119.98908     120.00487       -0.01579       -1.58  
+ang_B          Angle            110-33-21.86  110-33-22.06  -000-00-00.20       -0.07  
+ang_C          Angle            118-15-25.84  118-15-27.58  -000-00-01.74       -0.58  
+ang_D          Angle            104-37-10.84  104-37-11.75  -000-00-00.91       -0.30  
+ang_E          Angle            116-33-54.78  116-33-56.74  -000-00-01.96       -0.65  
+d_AC           Distance            170.00133     170.01313       -0.01180       -1.18  
+d_BD           Distance            164.92969     164.93377       -0.00408       -0.41  
+d_CE           Distance            155.23261     155.24588       -0.01327       -1.33  
+d_AB           Distance            120.00005     120.00000        0.00005        0.01  
+d_AD           Distance            178.88479     178.90036       -0.01556       -1.56  
+d_BE           Distance            169.69057     169.70984       -0.01927       -1.93  
+ang_A          Angle            090-00-01.61  090-00-01.87  -000-00-00.26       -0.09  
+ang_B2         Angle            249-26-39.20  249-26-37.94   000-00-01.26        0.42  
+d_DA_blunder   Distance            178.96544     178.90036        0.06508        6.51  FLAGGED, most likely cause
 
 -- Variance factor --
 Weighted sum of squared residuals: 61.419694
@@ -91,6 +99,6 @@ Total error factor (sigma0): 2.262368
 -- Global chi-square consistency test --
 Statistic (WSS): 61.419694, dof=12, alpha=0.050000000000000044
 Acceptance interval: [4.4038, 23.3367]
-Result: FAILED HIGH -- residuals are larger than the stated precisions predict (check for blunders or std devs that are too small)
+Result: FAILED HIGH -- see 'Why the chi-square test failed' at the top
 
 NOTE: standardized-residual flags and the global chi-square test are statistical indicators under the stated observation precisions. They require professional judgement to interpret, do not by themselves prove any single observation is wrong, and this adjustment does not independently verify the accuracy of the supplied fixed control coordinates.

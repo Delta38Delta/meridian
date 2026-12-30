@@ -253,6 +253,17 @@ class LevelAdjustmentEngine:
                 is_valid=False,
             )
 
+        if not self.network.fixed_point_ids():
+            return LevelAdjustmentResult(
+                status=LevelAdjustmentStatus.DISCONNECTED_NETWORK,
+                message=(
+                    "No benchmark: in the Points table, set Elev. Kind to fixed on at least one point "
+                    "with a known elevation."
+                ),
+                is_valid=False,
+                connectivity=_check_connectivity(active_network),
+            )
+
         redundancy = _check_redundancy(active_network, n_unknowns, extra_observations=n_pseudo_obs)
         if not redundancy.sufficient:
             return LevelAdjustmentResult(
@@ -362,7 +373,7 @@ class LevelAdjustmentEngine:
 
         obs_ids = [o.id for o in active_obs]
         std_residuals = standardized_residuals(
-            obs_ids, residuals_unweighted, qvv_diag, var_factor.sigma0_squared, self.flag_threshold,
+            obs_ids, residuals_unweighted, np.sqrt(qll_diag), qvv_diag, self.flag_threshold,
         )
         std_residual_by_id = {sr.observation_id: sr for sr in std_residuals}
         residual_by_id = {oid: r for oid, r in zip(obs_ids, residuals_unweighted)}
