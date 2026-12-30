@@ -5,11 +5,12 @@ None of this is per-point or per-observation (see engine/model.py for
 those) -- it is set once for the whole project, on Meridian's "start page"
 (see frontend/index.html), and applies to every adjustment run against it.
 
-`linear_unit` and `angular_display_unit` are purely labels, used for
-report/display formatting -- Meridian does no unit conversion anywhere;
-whatever unit a project declares is simply the unit every point/
-observation value is already assumed to be in (see engine/model.py's own
-module docstring).
+`linear_unit` and `angular_display_unit` only affect how reports are
+labelled and formatted here: the engine does no unit conversion, and every
+length it is given is assumed to already be in `linear_unit` (see
+engine/model.py's own module docstring). Switching the linear unit of a
+project that already has data converts that data in the frontend
+(setLinearUnit() in frontend/app.js) before it is sent.
 
 `confidence_level` and `chi_square_significance` are deliberately two
 separate numbers, not one: the first scales error ellipses / confidence
@@ -103,7 +104,7 @@ _DEFAULT_FIELDS = (
 class ProjectSettings:
     name: str = ""
     linear_unit: LinearUnit = LinearUnit.METERS
-    angular_display_unit: AngularDisplayUnit = AngularDisplayUnit.DECIMAL_DEGREES
+    angular_display_unit: AngularDisplayUnit = AngularDisplayUnit.DMS
     confidence_level: float = 0.95
     chi_square_significance: float = 0.95
     default_distance_std_dev_constant: Optional[float] = None   # project linear unit

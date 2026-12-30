@@ -4,9 +4,9 @@
 
 // Single source of truth for the version shown in both the page <title>
 // and the topbar's "#appVersion" span below -- no templating/build step
-// here, so bump this AND desktop/meridian.spec's two "1.4.3" strings
+// here, so bump this AND desktop/meridian.spec's two "1.5.0" strings
 // together on every release (see "Build the Mac app" in README.md).
-const MERIDIAN_VERSION = "1.4.3";
+const MERIDIAN_VERSION = "1.5.0";
 document.title = `Meridian v${MERIDIAN_VERSION} \u2014 Survey Network Adjustment`;
 document.getElementById("appVersion").textContent = `v${MERIDIAN_VERSION}`;
 
@@ -38,6 +38,16 @@ function blankToNull(value) {
   return value === "" || value === null || value === undefined ? null : Number(value);
 }
 
+function buildOptionsPayload() {
+  return {
+    coord_tol: Number($("projCoordTol").value),
+    max_iterations: parseInt($("projMaxIter").value, 10),
+    confidence_level: Number($("projConfidence").value),
+    chi_square_significance: Number($("projChiSquare").value),
+    standardized_residual_flag_threshold: Number($("optFlagThreshold").value),
+  };
+}
+
 function buildProjectPayload() {
   return {
     name: $("projName").value.trim(),
@@ -57,8 +67,126 @@ function showMainApp() {
   $("startPageWrap").hidden = true;
   $("mainApp").hidden = false;
   $("editProjectBtn").hidden = false;
-  renderObsTables(); // Angular display may have changed since the last render
+  unitSwitch = null;
+  $("unitNotice").hidden = true;
+  renderUnitLabels();
+  renderPointsTable();
+  renderObsTables();
+  renderLevelObsTable();
+  rerunIfSettingsChanged();
 }
+
+// Results and reports on screen must never disagree with the settings: if
+// any setting changed since the last run, run again instead of leaving
+// numbers in the old unit (or confidence level) behind.
+function rerunIfSettingsChanged() {
+  const now = JSON.stringify(allSettings());
+  if (state.lastResult && state.lastRunSettings !== now) {
+    state.lastResult = null;
+    state.lastReport = "";
+    $("resultsPanel").hidden = true;
+    runAdjustment();
+  }
+  if (state.lastLevelResult && state.lastLevelRunSettings !== now) {
+    state.lastLevelResult = null;
+    state.lastLevelReport = "";
+    $("levelResultsPanel").hidden = true;
+    runLevelAdjustment();
+  }
+  renderPlot();
+}
+
+function allSettings() {
+  return { options: buildOptionsPayload(), project: buildProjectPayload() };
+}
+
+// ---------------------------------------------------------------------
+// Linear unit -- one setting for every coordinate, distance and height.
+// Switching it converts what is already entered, so the measurements stay
+// the same. The engine itself never converts (see engine/project.py).
+// ---------------------------------------------------------------------
+
+const METERS_PER = { m: 1, ft: 0.3048, usft: 1200 / 3937 };
+const LINEAR_UNIT_NAME = { m: "meters", ft: "feet", usft: "US survey feet" };
+const LINEAR_SETTING_IDS = ["projDistConstant", "projCenteringStdDev", "projLevelStdDev"];
+
+function linearUnit() {
+  return $("projLinearUnit").value;
+}
+
+function convertLength(value, from, to) {
+  if (value == null || value === "" || from === to) return value;
+  return Number((Number(value) * METERS_PER[from] / METERS_PER[to]).toPrecision(15));
+}
+
+function convertFields(obj, fields, from, to) {
+  const out = { ...obj };
+  fields.forEach((f) => { out[f] = convertLength(obj[f], from, to); });
+  return out;
+}
+
+const convertPoint = (p, from, to) =>
+  convertFields(p, ["easting", "northing", "elevation", "std_dev", "elevation_std_dev"], from, to);
+const convertObs = (o, from, to) =>
+  o.obs_type === "distance" ? convertFields(o, ["value", "std_dev"], from, to) : { ...o };
+const convertLevelObs = (o, from, to) => convertFields(o, ["value", "std_dev"], from, to);
+
+// Rounded for the input box only; the full value stays in `state`.
+function showNum(v) {
+  if (v == null || v === "") return "";
+  return String(Number(Math.abs(v) < 1e-3 ? Number(v).toPrecision(6) : Number(v).toFixed(6)));
+}
+
+let currentLinearUnit = linearUnit();
+let unitSwitch = null; // { unit, points, observations, levelObservations } as they were before switching
+
+function convertLinearSettings(from, to) {
+  LINEAR_SETTING_IDS.forEach((id) => {
+    if ($(id).value !== "") $(id).value = showNum(convertLength($(id).value, from, to));
+  });
+}
+
+function setLinearUnit(to) {
+  const from = currentLinearUnit;
+  currentLinearUnit = to;
+  // Always convert from the original numbers, so trying several units in a
+  // row and coming back leaves them exactly as they were.
+  unitSwitch = unitSwitch || {
+    unit: from, points: state.points, observations: state.observations, levelObservations: state.levelObservations,
+  };
+  state.points = unitSwitch.points.map((p) => convertPoint(p, unitSwitch.unit, to));
+  state.observations = unitSwitch.observations.map((o) => convertObs(o, unitSwitch.unit, to));
+  state.levelObservations = unitSwitch.levelObservations.map((o) => convertLevelObs(o, unitSwitch.unit, to));
+  convertLinearSettings(from, to);
+  $("traverseClosureResult").innerHTML = "";
+  renderUnitLabels();
+
+  const hasData = state.points.length + state.observations.length + state.levelObservations.length > 0;
+  $("unitNotice").hidden = !hasData || to === unitSwitch.unit;
+  $("unitNoticeText").textContent =
+    `Converted every coordinate, distance and height from ${LINEAR_UNIT_NAME[unitSwitch.unit]} to ${LINEAR_UNIT_NAME[to]}.`;
+  $("unitRelabelBtn").textContent = `My numbers were already in ${LINEAR_UNIT_NAME[to]} \u2014 don't convert`;
+}
+
+function relabelLinearUnit() {
+  convertLinearSettings(currentLinearUnit, unitSwitch.unit);
+  state.points = unitSwitch.points;
+  state.observations = unitSwitch.observations;
+  state.levelObservations = unitSwitch.levelObservations;
+  unitSwitch = null;
+  $("unitNotice").hidden = true;
+}
+
+function renderUnitLabels() {
+  document.querySelectorAll(".linear-unit").forEach((el) => { el.textContent = linearUnit(); });
+  document.querySelectorAll(".linear-unit-name").forEach((el) => { el.textContent = LINEAR_UNIT_NAME[linearUnit()]; });
+  document.querySelectorAll(".angular-unit").forEach((el) => { el.textContent = obsAngleFieldIsDms() ? "DDD-MM-SS" : "deg"; });
+}
+
+$("projLinearUnit").addEventListener("change", (e) => setLinearUnit(e.target.value));
+$("projAngularUnit").addEventListener("change", renderUnitLabels);
+$("unitRelabelBtn").addEventListener("click", relabelLinearUnit);
+renderUnitLabels();
 
 function showStartPage() {
   $("mainApp").hidden = true;
@@ -82,7 +210,7 @@ function readFileAsText(file) {
   });
 }
 
-async function mergeImportCsv(pointsCsv, observationsCsv) {
+async function mergeImportCsv(pointsCsv, observationsCsv, sourceUnit = linearUnit()) {
   const resp = await fetch("/api/network/import", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -100,9 +228,10 @@ async function mergeImportCsv(pointsCsv, observationsCsv) {
     showImportErrors(errors);
     return false;
   }
-  body.new_points.forEach((p) => state.points.push({ ...p }));
-  body.new_observations.forEach((o) => state.observations.push(withArcsecStdDev(o)));
-  body.new_level_observations.forEach((o) => state.levelObservations.push({ ...o }));
+  const to = linearUnit();
+  body.new_points.forEach((p) => state.points.push(convertPoint(p, sourceUnit, to)));
+  body.new_observations.forEach((o) => state.observations.push(convertObs(withArcsecStdDev(o), sourceUnit, to)));
+  body.new_level_observations.forEach((o) => state.levelObservations.push(convertLevelObs(o, sourceUnit, to)));
   showImportErrors([]);
   renderPointsTable();
   renderObsTables();
@@ -138,7 +267,7 @@ $("sampleBtn").addEventListener("click", async () => {
   // merging into an empty one reduces to a plain load.
   state.points = [];
   state.observations = [];
-  await mergeImportCsv(points_csv, observations_csv);
+  await mergeImportCsv(points_csv, observations_csv, "m"); // the sample files are in meters
 });
 
 $("clearBtn").addEventListener("click", () => {
@@ -260,11 +389,11 @@ function renderTraverseClosure(c) {
   const cards = [
     ["Traverse type", typeLabel],
     ["Legs", c.n_legs],
-    ["Perimeter", fmt(c.perimeter, 3)],
+    ["Perimeter", `${fmt(c.perimeter, 3)} ${linearUnit()}`],
   ];
   if (c.misclosure_distance != null) {
     cards.push(["Misclosure (dE, dN)", `${fmt(c.misclosure_easting, 4)}, ${fmt(c.misclosure_northing, 4)}`]);
-    cards.push(["Misclosure distance", fmt(c.misclosure_distance, 4)]);
+    cards.push(["Misclosure distance", `${fmt(c.misclosure_distance, 4)} ${linearUnit()}`]);
     cards.push(["Precision ratio", c.precision_ratio_denominator != null ? `1 : ${fmt(c.precision_ratio_denominator, 0)}` : "n/a"]);
   }
   box.innerHTML = cards
@@ -286,11 +415,11 @@ function renderPointsTable() {
     const isElevFixed = p.elevation_kind === "fixed";
     tr.innerHTML = `
       <td><input value="${esc(p.id)}" data-f="id"/></td>
-      <td><input type="number" step="any" value="${p.northing ?? ""}" data-f="northing"
+      <td><input type="number" step="any" value="${showNum(p.northing)}" data-f="northing"
             title="Leave blank (both Northing and Easting) for a point used only in the separate Leveling network below -- it needs no horizontal position." placeholder="n/a"/></td>
-      <td><input type="number" step="any" value="${p.easting ?? ""}" data-f="easting"
+      <td><input type="number" step="any" value="${showNum(p.easting)}" data-f="easting"
             title="Leave blank (both Easting and Northing) for a point used only in the separate Leveling network below -- it needs no horizontal position." placeholder="n/a"/></td>
-      <td><input type="number" step="any" value="${p.elevation ?? ""}" data-f="elevation"
+      <td><input type="number" step="any" value="${showNum(p.elevation)}" data-f="elevation"
             title="Elevation (Z). Required if Elev. Kind=fixed; otherwise just stored for reference, never used
                    by the 2D adjustment." placeholder="n/a"/></td>
       <td><input value="${esc(p.description || "")}" data-f="description"/></td>
@@ -300,7 +429,7 @@ function renderPointsTable() {
           <option value="fixed" ${p.kind === "fixed" ? "selected" : ""}>fixed</option>
         </select>
       </td>
-      <td><input type="number" step="any" min="0" value="${p.std_dev ?? ""}" data-f="std_dev"
+      <td><input type="number" step="any" min="0" value="${showNum(p.std_dev)}" data-f="std_dev"
             title="Control std dev (constrained adjustment). Leave blank to hold this point exactly. Only applies to fixed points."
             placeholder="${isFixed ? "exact" : "n/a"}" ${isFixed ? "" : "disabled"}/></td>
       <td>
@@ -310,7 +439,7 @@ function renderPointsTable() {
           <option value="fixed" ${p.elevation_kind === "fixed" ? "selected" : ""}>fixed</option>
         </select>
       </td>
-      <td><input type="number" step="any" min="0" value="${p.elevation_std_dev ?? ""}" data-f="elevation_std_dev"
+      <td><input type="number" step="any" min="0" value="${showNum(p.elevation_std_dev)}" data-f="elevation_std_dev"
             title="Elevation control std dev. Leave blank to hold this benchmark exactly. Only applies to elevation_kind=fixed."
             placeholder="${isElevFixed ? "exact" : "n/a"}" ${isElevFixed ? "" : "disabled"}/></td>
       <td><button class="row-delete" title="Delete point">&times;</button></td>
@@ -410,22 +539,13 @@ function obsRowHtml(o, fields) {
   `;
 }
 
-// A row shows its angle in the project's angular display until its own Unit
-// is switched. Only the display changes: o.value is always decimal degrees.
+// Display only: o.value is always decimal degrees.
 function obsAngleDisplay(o) {
-  return (o.angle_dms ?? obsAngleFieldIsDms()) ? decimalDegreesToDms(o.value) : String(Number(o.value.toFixed(8)));
+  return obsAngleFieldIsDms() ? decimalDegreesToDms(o.value) : String(Number(o.value.toFixed(8)));
 }
 
 function obsAngleValueCell(o) {
   return `<input type="text" value="${esc(obsAngleDisplay(o))}" data-f="value"/>`;
-}
-
-function obsAngleUnitCell(o) {
-  const isDms = o.angle_dms ?? obsAngleFieldIsDms();
-  return `<select data-f="angle_unit">
-    <option value="dms" ${isDms ? "selected" : ""}>DDD-MM-SS</option>
-    <option value="deg" ${isDms ? "" : "selected"}>deg</option>
-  </select>`;
 }
 
 // Angle/azimuth std devs are always held and shown in arcsec, whatever unit
@@ -458,12 +578,6 @@ function wireObsRow(tr, o, idx, { angleValue = false } = {}) {
         o.std_dev = e.target.value === "" ? null : parseFloat(e.target.value);
       } else if (f === "enabled") {
         o.enabled = e.target.checked;
-      } else if (f === "angle_unit") {
-        o.angle_dms = e.target.value === "dms";
-        const angle = tr.querySelector('[data-f="value"]');
-        angle.value = obsAngleDisplay(o);
-        angle.classList.remove("field-error");
-        angle.title = "";
       } else {
         o[f] = e.target.value;
       }
@@ -490,8 +604,7 @@ function renderObsTables() {
         <td><input value="${esc(o.to_point)}" data-f="to_point" title="backsight"/></td>
         <td><input value="${esc(o.at_point || "")}" data-f="at_point" title="foresight"/></td>
         <td>${obsAngleValueCell(o)}</td>
-        <td>${obsAngleUnitCell(o)}</td>
-        <td><input type="number" step="any" value="${o.std_dev ?? ""}" data-f="std_dev" placeholder="(project default)"/></td>
+        <td><input type="number" step="any" value="${showNum(o.std_dev)}" data-f="std_dev" placeholder="(project default)"/></td>
       `);
       wireObsRow(tr, o, idx, { angleValue: true });
       angleBody.appendChild(tr);
@@ -499,8 +612,8 @@ function renderObsTables() {
       tr.innerHTML = obsRowHtml(o, `
         <td><input value="${esc(o.from_point)}" data-f="from_point"/></td>
         <td><input value="${esc(o.to_point)}" data-f="to_point"/></td>
-        <td><input type="number" step="any" value="${o.value}" data-f="value"/></td>
-        <td><input type="number" step="any" value="${o.std_dev ?? ""}" data-f="std_dev" placeholder="(project default)"/></td>
+        <td><input type="number" step="any" value="${showNum(o.value)}" data-f="value"/></td>
+        <td><input type="number" step="any" value="${showNum(o.std_dev)}" data-f="std_dev" placeholder="(project default)"/></td>
       `);
       wireObsRow(tr, o, idx);
       distBody.appendChild(tr);
@@ -509,8 +622,7 @@ function renderObsTables() {
         <td><input value="${esc(o.from_point)}" data-f="from_point"/></td>
         <td><input value="${esc(o.to_point)}" data-f="to_point"/></td>
         <td>${obsAngleValueCell(o)}</td>
-        <td>${obsAngleUnitCell(o)}</td>
-        <td><input type="number" step="any" value="${o.std_dev ?? ""}" data-f="std_dev" placeholder="(project default)"/></td>
+        <td><input type="number" step="any" value="${showNum(o.std_dev)}" data-f="std_dev" placeholder="(project default)"/></td>
       `);
       wireObsRow(tr, o, idx, { angleValue: true });
       azBody.appendChild(tr);
@@ -531,8 +643,8 @@ function renderLevelObsTable() {
       <td><input value="${esc(o.id)}" data-f="id"/></td>
       <td><input value="${esc(o.from_point)}" data-f="from_point"/></td>
       <td><input value="${esc(o.to_point)}" data-f="to_point"/></td>
-      <td><input type="number" step="any" value="${o.value}" data-f="value"/></td>
-      <td><input type="number" step="any" value="${o.std_dev ?? ""}" data-f="std_dev" placeholder="(project default)"/></td>
+      <td><input type="number" step="any" value="${showNum(o.value)}" data-f="value"/></td>
+      <td><input type="number" step="any" value="${showNum(o.std_dev)}" data-f="std_dev" placeholder="(project default)"/></td>
       <td><input value="${esc(o.note || "")}" data-f="note"/></td>
       <td class="use-cell"><input type="checkbox" data-f="enabled" ${o.enabled === false ? "" : "checked"} title="Untick to exclude this observation from the adjustment without deleting it"/></td>
       <td><button class="row-delete" title="Delete level observation">&times;</button></td>
@@ -608,6 +720,7 @@ async function runLevelAdjustment() {
     },
     project: buildProjectPayload(),
   };
+  state.lastLevelRunSettings = JSON.stringify(allSettings());
 
   let resp;
   try {
@@ -663,7 +776,7 @@ function renderLevelResultsPointsTable(result) {
   const table = $("levelResultsPointsTable");
   const points = result.points || {};
   table.querySelector("thead").innerHTML = `
-    <tr><th>ID</th><th>Elev. Kind</th><th>Elevation</th><th>Correction</th><th>Std dev</th></tr>`;
+    <tr><th>ID</th><th>Elev. Kind</th><th>Elevation (${linearUnit()})</th><th>Correction</th><th>Std dev</th></tr>`;
   const tbody = table.querySelector("tbody");
   tbody.innerHTML = "";
   Object.keys(points).sort().forEach((pid) => {
@@ -775,15 +888,9 @@ async function runAdjustment() {
       points: existingPointsPayload(),
       observations: existingObservationsPayload(),
     },
-    options: {
-      coord_tol: Number($("projCoordTol").value),
-      max_iterations: parseInt($("projMaxIter").value, 10),
-      confidence_level: Number($("projConfidence").value),
-      chi_square_significance: Number($("projChiSquare").value),
-      standardized_residual_flag_threshold: Number($("optFlagThreshold").value),
-    },
-    project: buildProjectPayload(),
+    ...allSettings(),
   };
+  state.lastRunSettings = JSON.stringify(allSettings());
 
   let resp;
   try {
@@ -842,9 +949,9 @@ function renderResultsPointsTable(result) {
   const hasEllipse = Object.values(points).some((p) => p.error_ellipse);
   table.querySelector("thead").innerHTML = `
     <tr>
-      <th>ID</th><th>Kind</th><th>Easting</th><th>Northing</th>
+      <th>ID</th><th>Kind</th><th>Easting (${linearUnit()})</th><th>Northing (${linearUnit()})</th>
       <th>Corr. E</th><th>Corr. N</th><th>Std E</th><th>Std N</th>
-      ${hasEllipse ? "<th>Semi-major</th><th>Semi-minor</th><th>Ellipse az (deg)</th>" : ""}
+      ${hasEllipse ? "<th>Semi-major</th><th>Semi-minor</th><th>Ellipse az</th>" : ""}
     </tr>`;
   const tbody = table.querySelector("tbody");
   tbody.innerHTML = "";
@@ -858,7 +965,7 @@ function renderResultsPointsTable(result) {
       <td>${fmt(p.easting, 4)}</td><td>${fmt(p.northing, 4)}</td>
       <td>${fmt(p.correction_e, 4)}</td><td>${fmt(p.correction_n, 4)}</td>
       <td>${fmt(p.std_dev_e, 4)}</td><td>${fmt(p.std_dev_n, 4)}</td>
-      ${hasEllipse ? `<td>${el ? fmt(el.semi_major, 4) : ""}</td><td>${el ? fmt(el.semi_minor, 4) : ""}</td><td>${el ? fmt(el.azimuth_of_major_axis_deg, 2) : ""}</td>` : ""}
+      ${hasEllipse ? `<td>${el ? fmt(el.semi_major, 4) : ""}</td><td>${el ? fmt(el.semi_minor, 4) : ""}</td><td>${el ? fmtAngle(el.azimuth_of_major_axis_deg, 2) : ""}</td>` : ""}
     `;
     tbody.appendChild(tr);
   });
@@ -877,7 +984,7 @@ function renderResultsObsTable(result) {
       tr.className = "obs-disabled";
       tr.innerHTML = `
         <td>${o.id}</td><td>${o.obs_type}</td>
-        <td>${fmt(o.observed_value, 5)}</td><td>${fmt(o.computed_value, 5)}</td><td>${fmt(o.residual, 5)}</td>
+        <td>${fmtObs(o, "observed_value")}</td><td>${fmtObs(o, "computed_value")}</td><td>${fmtObs(o, "residual")}</td>
         <td>n/a</td>
         <td><span class="flag-pill flag-pill-muted">EXCLUDED (not used)</span></td>
       `;
@@ -887,7 +994,7 @@ function renderResultsObsTable(result) {
     if (sr && sr.flagged) tr.className = "flagged";
     tr.innerHTML = `
       <td>${o.id}</td><td>${o.obs_type}</td>
-      <td>${fmt(o.observed_value, 5)}</td><td>${fmt(o.computed_value, 5)}</td><td>${fmt(o.residual, 5)}</td>
+      <td>${fmtObs(o, "observed_value")}</td><td>${fmtObs(o, "computed_value")}</td><td>${fmtObs(o, "residual")}</td>
       <td>${sr && sr.standardized_value != null ? fmt(sr.standardized_value, 2) : "n/a"}</td>
       <td>${sr && sr.flagged ? '<span class="flag-pill">FLAGGED</span>' : ""}</td>
     `;
@@ -908,6 +1015,16 @@ function chiSquareVerdict(cs) {
 
 function chiSquareNoteHtml(cs) {
   return cs && cs.applicable ? `<p class="chi-note">${chiSquareVerdict(cs).note}</p>` : "";
+}
+
+function fmtAngle(deg, digits) {
+  if (deg === null || deg === undefined) return "";
+  return obsAngleFieldIsDms() ? decimalDegreesToDms(deg) : `${fmt(deg, digits)}\u00b0`;
+}
+
+function fmtObs(o, field) {
+  if (o[field] === null || o[field] === undefined) return "";
+  return o.obs_type === "distance" ? `${fmt(o[field], 5)} ${linearUnit()}` : fmtAngle(o[field], 5);
 }
 
 function fmt(x, digits) {
@@ -1025,7 +1142,7 @@ $("exportCoordsBtn").addEventListener("click", () => {
     const cells = [pid, fmt(p.easting, 4), fmt(p.northing, 4), p.kind, fmt(p.std_dev_e, 4), fmt(p.std_dev_n, 4)];
     rows.push(`<tr>${cells.map((c) => `<td>${escHtml(c)}</td>`).join("")}</tr>`);
   });
-  const preview = `<table><thead><tr><th>ID</th><th>Easting</th><th>Northing</th><th>Kind</th><th>Std E</th><th>Std N</th></tr></thead>
+  const preview = `<table><thead><tr><th>ID</th><th>Easting (${linearUnit()})</th><th>Northing (${linearUnit()})</th><th>Kind</th><th>Std E</th><th>Std N</th></tr></thead>
     <tbody>${rows.join("")}</tbody></table>`;
   showReport("Meridian Adjusted Coordinates", "adjusted_coordinates.csv", lines.join("\n") + "\n", preview);
 });

@@ -59,8 +59,8 @@ class LevelObservationIn(BaseModel):
 
 
 class AdjustOptions(BaseModel):
-    coord_tol: float = 1e-5
-    max_iterations: int = Field(default=30, ge=1, le=200)
+    coord_tol: float = 1e-4
+    max_iterations: int = Field(default=20, ge=1, le=200)
     confidence_level: float = Field(default=0.95, gt=0.0, lt=1.0)
     chi_square_significance: float = Field(default=0.95, gt=0.0, lt=1.0)
     standardized_residual_flag_threshold: float = 3.0
@@ -73,7 +73,7 @@ class ProjectSettingsIn(BaseModel):
     (in AdjustOptions, not here) are kept separate from each other."""
     name: str = ""
     linear_unit: Literal["m", "ft", "usft"] = "m"
-    angular_display_unit: Literal["decimal", "dms"] = "decimal"
+    angular_display_unit: Literal["decimal", "dms"] = "dms"
     default_distance_std_dev_constant: Optional[float] = Field(default=None, ge=0.0)
     default_distance_std_dev_ppm: Optional[float] = Field(default=None, ge=0.0)
     default_angle_std_dev_arcsec: Optional[float] = Field(default=None, ge=0.0)
@@ -125,7 +125,7 @@ class LevelNetworkIn(BaseModel):
 
 class LevelAdjustRequest(BaseModel):
     network: LevelNetworkIn
-    project: ProjectSettingsIn = ProjectSettingsIn()  # only `.name` is used -- see generate_level_report
+    project: ProjectSettingsIn = ProjectSettingsIn()  # error-model defaults, name and linear unit apply
 
 
 class LevelCsvImportRequest(BaseModel):

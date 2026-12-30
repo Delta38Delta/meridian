@@ -12,7 +12,7 @@ import pytest
 
 from engine.adjustment import AdjustmentEngine, AdjustmentStatus
 from engine.model import AngleUnit, Network, Observation, ObservationType, Point, PointKind
-from engine.project import AngularDisplayUnit, ProjectSettings, format_dms
+from engine.project import AngularDisplayUnit, LinearUnit, ProjectSettings, format_dms
 from engine.report import generate_report
 
 
@@ -343,3 +343,20 @@ def test_report_says_which_side_the_chi_square_test_failed_on():
     assert "FAILED LOW" in report_for(100.0)
     assert "PASSED" in report_for(100.014)
     assert "FAILED HIGH" in report_for(100.2)
+
+
+def test_reports_use_the_project_units_throughout():
+    net = Network()
+    net.add_point(Point("A", 0, 0, kind=PointKind.FIXED))
+    net.add_point(Point("B", 10, 100, kind=PointKind.FREE))
+    net.add_observation(Observation("az", ObservationType.AZIMUTH, "A", "B", 5.7105931, 3.0))
+    net.add_observation(Observation("d1", ObservationType.DISTANCE, "A", "B", 100.49, 0.01))
+    net.add_observation(Observation("az2", ObservationType.AZIMUTH, "A", "B", 5.7120, 3.0))
+    report = generate_report(net, AdjustmentEngine(net).run(), linear_unit=LinearUnit.US_SURVEY_FEET)
+    assert "Linear unit: US survey feet (usft)" in report
+    assert "0.0100  usft" in report
+    assert " m\n" not in report
+    assert " deg" not in report  # DDD-MM-SS is the default, including the ellipse azimuth
+    # A negative DMS residual must not run into the column before it.
+    row = next(line for line in report.split("residuals --")[1].splitlines() if line.startswith("az "))
+    assert len(row.split()) == 6

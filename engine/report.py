@@ -11,13 +11,20 @@ from __future__ import annotations
 from .adjustment import AdjustmentResult, AdjustmentStatus
 from .leveling import LevelAdjustmentResult, LevelAdjustmentStatus, LevelNetwork
 from .model import Network, ObservationType, PointKind
-from .project import AngularDisplayUnit, format_dms
+from .project import AngularDisplayUnit, LinearUnit, format_dms
 from .stats import ChiSquareTestResult
 
 _OBS_LABEL = {
     ObservationType.DISTANCE: "Distance",
     ObservationType.AZIMUTH: "Azimuth",
     ObservationType.ANGLE: "Angle",
+}
+
+
+_LINEAR_UNIT_LABEL = {
+    LinearUnit.METERS: "meters (m)",
+    LinearUnit.FEET: "feet (ft)",
+    LinearUnit.US_SURVEY_FEET: "US survey feet (usft)",
 }
 
 
@@ -59,7 +66,8 @@ def generate_report(
     result: AdjustmentResult,
     title: str = "Survey Network Adjustment Report",
     project_name: str = "",
-    angular_display_unit: AngularDisplayUnit = AngularDisplayUnit.DECIMAL_DEGREES,
+    angular_display_unit: AngularDisplayUnit = AngularDisplayUnit.DMS,
+    linear_unit: LinearUnit = LinearUnit.METERS,
 ) -> str:
     lines: list[str] = []
     w = lines.append
@@ -69,6 +77,8 @@ def generate_report(
     w("=" * len(title))
     if project_name:
         w(f"Project: {project_name}")
+    w(f"Linear unit: {_LINEAR_UNIT_LABEL[linear_unit]}")
+    w(f"Angles: {'DDD-MM-SS' if angular_display_unit == AngularDisplayUnit.DMS else 'decimal degrees'}")
     w("")
     w(f"Status: {result.status.value}")
     w(f"Message: {result.message}")
@@ -92,7 +102,7 @@ def generate_report(
     w("-- Input observations --")
     w(f"{'id':<15}{'type':<15}{'from':<8}{'to':<8}{'at':<8}{'value':>14}{'std dev':>12}  unit")
     for o in network.observations:
-        unit = "m" if o.obs_type == ObservationType.DISTANCE else o.std_dev_unit.value
+        unit = linear_unit.value if o.obs_type == ObservationType.DISTANCE else o.std_dev_unit.value
         value_str = _fmt_obs_value(o.value, o.obs_type, angular_display_unit)
         # 1 arcsec is 0.00028 deg, so 4 decimals would lose most of a degree value.
         decimals = 7 if unit == "deg" else 4
@@ -169,16 +179,21 @@ def generate_report(
         if pr.error_ellipse is None:
             continue
         el = pr.error_ellipse
+        azimuth = (
+            format_dms(el.azimuth_of_major_axis_deg)
+            if angular_display_unit == AngularDisplayUnit.DMS
+            else f"{el.azimuth_of_major_axis_deg:.2f} deg"
+        )
         flag = "" if el.applicable else "  [NOTE: " + el.note + "]"
         w(
             f"  {pid}: semi-major={el.semi_major:.4f}, semi-minor={el.semi_minor:.4f}, "
-            f"azimuth of major axis={el.azimuth_of_major_axis_deg:.2f} deg, "
+            f"azimuth of major axis={azimuth}, "
             f"confidence={el.confidence_level:.0%}{flag}"
         )
     w("")
 
     w("-- Adjusted observations and residuals --")
-    w(f"{'id':<15}{'type':<15}{'observed':>14}{'computed':>14}{'residual':>12}{'std.resid':>12}  flag")
+    w(f"{'id':<15}{'type':<15}{'observed':>14}{'computed':>14}{'residual':>15}{'std.resid':>12}  flag")
     for obr in result.observations:
         observed_str = _fmt_obs_value(obr.observed_value, obr.obs_type, angular_display_unit)
         computed_str = _fmt_obs_value(obr.computed_value, obr.obs_type, angular_display_unit)
@@ -186,7 +201,7 @@ def generate_report(
         if not obr.enabled:
             w(
                 f"{obr.id:<15}{_OBS_LABEL[obr.obs_type]:<15}{observed_str:>14}"
-                f"{computed_str:>14}{residual_str:>12}{'n/a':>12}  DISABLED (not used)"
+                f"{computed_str:>14}{residual_str:>15}{'n/a':>12}  DISABLED (not used)"
             )
             continue
         sr = obr.standardized_residual
@@ -194,7 +209,7 @@ def generate_report(
         flag = "FLAGGED" if (sr and sr.flagged) else ""
         w(
             f"{obr.id:<15}{_OBS_LABEL[obr.obs_type]:<15}{observed_str:>14}"
-            f"{computed_str:>14}{residual_str:>12}{std_val:>12}  {flag}"
+            f"{computed_str:>14}{residual_str:>15}{std_val:>12}  {flag}"
         )
     w("")
 
@@ -236,6 +251,7 @@ def generate_level_report(
     result: LevelAdjustmentResult,
     title: str = "Leveling Network Adjustment Report",
     project_name: str = "",
+    linear_unit: LinearUnit = LinearUnit.METERS,
 ) -> str:
     """Report for the separate 1D differential-leveling adjustment
     (engine/leveling.py) -- same traceability intent as generate_report
@@ -250,6 +266,7 @@ def generate_level_report(
     w("=" * len(title))
     if project_name:
         w(f"Project: {project_name}")
+    w(f"Linear unit: {_LINEAR_UNIT_LABEL[linear_unit]}")
     w("")
     w(f"Status: {result.status.value}")
     w(f"Message: {result.message}")

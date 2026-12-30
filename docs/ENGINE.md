@@ -198,8 +198,8 @@ Each iteration:
 4. Update every free point's coordinates by `dx` and repeat.
 
 **Convergence criterion**: the loop stops when
-`max(abs(dx)) < coord_tol` (default `1e-5`, in the project's linear
-unit) after a given iteration. **Maximum iterations**: default 30. If
+`max(abs(dx)) < coord_tol` (default `1e-4`, in the project's linear
+unit) after a given iteration. **Maximum iterations**: default 20. If
 the tolerance is not met within that many iterations, the engine
 reports `AdjustmentStatus.NOT_CONVERGED` and does **not** return the
 last iterate as a solution — no coordinates, statistics, or report

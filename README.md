@@ -259,8 +259,9 @@ has been performed; none is claimed.
 * **Project settings start page**: a first screen (shown before the
   points/observations/adjustment page, "Project settings" in the
   top bar re-opens it any time) for project name, linear unit
-  (display-only — no unit conversion), angular display unit (decimal
-  degrees or DDD-MM-SS, affects only report-text formatting), confidence
+  (switching it converts data already entered; the engine itself does no
+  conversion), angular display unit (DDD-MM-SS or decimal degrees; both
+  apply to every table, result and report), confidence
   level, chi-square significance, coordinate tolerance, max iterations,
   and the default instrument a priori error model above. Confidence
   level and chi-square significance are deliberately independent
@@ -303,9 +304,10 @@ has been performed; none is claimed.
 * Adjusted coordinates and the full adjustment report each open in their
   own scrollable window to review, then print, save as PDF, or save as
   CSV/text. The main window stays where it was.
-* Each angle/azimuth row can be switched between DDD-MM-SS and decimal
-  degrees, which converts the angle shown without changing the
-  measurement. Std devs are always shown in arcsec.
+* The project's angular display (DDD-MM-SS by default, or decimal degrees)
+  and linear unit apply everywhere: tables, results and reports. Changing
+  the linear unit converts the numbers already entered. Angle and azimuth
+  std devs are always in arcsec.
 * The global chi-square result says which side it failed on: HIGH
   (possible blunder) or LOW (data fit better than the stated std devs).
 * **Traverse shorthand entry**: one row per station instead of one row per

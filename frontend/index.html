@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Meridian v1.4.3 &mdash; Survey Network Adjustment</title>
+  <title>Meridian v1.5.0 &mdash; Survey Network Adjustment</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -24,7 +24,7 @@
       </div>
     </div>
     <div class="topbar-note">
-      2D horizontal adjustment, separate 1D leveling &middot; <span id="appVersion">v1.4.3</span>
+      2D horizontal adjustment, separate 1D leveling &middot; <span id="appVersion">v1.5.0</span>
       <button id="editProjectBtn" class="btn btn-small" hidden>Project settings</button>
     </div>
   </header>
@@ -34,8 +34,9 @@
     <h2>Project settings</h2>
     <p class="hint">
       Set once per project; these apply to every adjustment run below until changed here again.
-      <code>Linear unit</code>/<code>Angular display</code> are labels only &mdash; Meridian does no unit
-      conversion, so whatever unit you declare is simply the unit every point/observation value is already in.
+      <code>Linear unit</code> and <code>Angular display</code> are used everywhere: tables, results, and reports.
+      Changing the linear unit converts the numbers already entered. Files you import are read in the linear unit
+      chosen here.
       <code>Confidence level</code> scales error ellipses; <code>Chi-square significance</code> is a separate
       number that sets the global chi-square test's acceptance interval &mdash; these are kept independent on
       purpose (see docs/ENGINE.md).
@@ -53,8 +54,8 @@
       </label>
       <label>Angular display
         <select id="projAngularUnit">
-          <option value="decimal" selected>decimal degrees</option>
-          <option value="dms">DDD-MM-SS</option>
+          <option value="dms" selected>DDD-MM-SS</option>
+          <option value="decimal">decimal degrees</option>
         </select>
       </label>
       <label>Confidence level
@@ -71,12 +72,16 @@
           <option value="0.99">99%</option>
         </select>
       </label>
-      <label>Coordinate tolerance (units)
-        <input type="number" id="projCoordTol" value="0.00001" step="0.000001" min="0.0000001" />
+      <label><span>Coordinate tolerance (<span class="linear-unit">m</span>)</span>
+        <input type="number" id="projCoordTol" value="0.0001" step="0.00001" min="0.00001" />
       </label>
       <label>Max iterations
-        <input type="number" id="projMaxIter" value="30" min="1" max="200" />
+        <input type="number" id="projMaxIter" value="20" min="1" max="200" />
       </label>
+    </div>
+    <div id="unitNotice" class="unit-notice" role="status" hidden>
+      <span id="unitNoticeText"></span>
+      <button id="unitRelabelBtn" class="btn btn-small" type="button"></button>
     </div>
 
     <h3>Instrument profile
@@ -86,13 +91,13 @@
       <label>Direction std dev, single-face (arcsec)
         <input type="number" id="projDirectionArcsec" step="0.1" min="0" placeholder="e.g. 1.4" />
       </label>
-      <label>Centering/setup error (linear unit)
+      <label><span>Centering/setup error (<span class="linear-unit">m</span>)</span>
         <input type="number" id="projCenteringStdDev" step="0.0001" min="0" placeholder="e.g. 0.001" />
       </label>
     </div>
     <p class="hint">
       <strong>Direction std dev</strong>: your instrument's single-face direction precision (an ISO 17123-3 spec
-      sheet value is usually for a dual-face direction &mdash; divide by &radic;2 first). When set, it derives
+      sheet value is usually for a dual-face direction &mdash; multiply by &radic;2 first). When set, it derives
       <strong>Azimuth</strong> (= this value) and <strong>Angle</strong> (= this value &times; &radic;2, since an
       angle right is the difference of two directions) below, instead of using the flat Angle/Azimuth fields.
       <strong>Centering/setup error</strong>: how confident you are the instrument and target sit exactly over
@@ -105,7 +110,7 @@
       <span class="muted">(optional &mdash; used only as a fallback when an observation row leaves std_dev blank; an explicit std_dev on a row always wins)</span>
     </h3>
     <div class="options-row">
-      <label>Distance constant (linear unit)
+      <label><span>Distance constant (<span class="linear-unit">m</span>)</span>
         <input type="number" id="projDistConstant" step="0.001" min="0" placeholder="e.g. 0.01" />
       </label>
       <label>Distance PPM
@@ -117,7 +122,7 @@
       <label>Azimuth (arcsec) <span class="muted">(used only if Direction std dev above is blank)</span>
         <input type="number" id="projAzimuthArcsec" step="0.1" min="0" placeholder="e.g. 3" />
       </label>
-      <label>Leveling (linear unit)
+      <label><span>Leveling (<span class="linear-unit">m</span>)</span>
         <input type="number" id="projLevelStdDev" step="0.001" min="0" placeholder="e.g. 0.005" />
       </label>
     </div>
@@ -153,7 +158,7 @@
         for VERTICAL control, entirely independent of kind/std_dev, and read only by the separate leveling
         adjustment below &mdash; leave both blank for a point that isn't part of any leveling network).
         Observations CSV columns: <code>id,obs_type,from_point,to_point,at_point,value,std_dev,std_dev_unit,note,enabled</code>
-        (obs_type = distance/azimuth/angle; distances are horizontal grid distances in your project's linear unit &mdash;
+        (obs_type = distance/azimuth/angle; distances are horizontal grid distances in <span class="linear-unit-name">meters</span> (your project setting) &mdash;
         this tool does not reduce slope or ground distances for you; <code>enabled</code> is optional, defaults to true
         &mdash; set to false to temporarily exclude a row from the adjustment without deleting it). A row may also use
         <code>obs_type=delta_z</code> (value = elevation(To) &minus; elevation(From)) &mdash; these rows are routed
@@ -209,7 +214,7 @@
         <table id="pointsTable">
           <thead>
             <tr>
-              <th>ID</th><th>Northing</th><th>Easting</th><th>Elevation</th><th>Description</th><th>Kind</th>
+              <th>ID</th><th>Northing (<span class="linear-unit">m</span>)</th><th>Easting (<span class="linear-unit">m</span>)</th><th>Elevation (<span class="linear-unit">m</span>)</th><th>Description</th><th>Kind</th>
               <th title="Control std dev: only for fixed points, leave blank to hold exactly">Ctrl Std Dev</th>
               <th title="Vertical control status for the separate leveling adjustment below -- independent of Kind. Blank: not part of any leveling network.">Elev. Kind</th>
               <th title="Elevation control std dev: only for elevation_kind=fixed, leave blank to hold that benchmark exactly">Elev. Ctrl Std</th>
@@ -253,8 +258,7 @@
               <th title="The station the instrument was set up on -- where the angle was turned">At</th>
               <th title="The backsight -- the point sighted first, before turning the angle">From</th>
               <th title="The foresight -- the point sighted after turning the angle from the backsight">To</th>
-              <th title="The angle actually measured in the field, before any adjustment -- accepts DDD-MM-SS (163-59-30) or a plain decimal degree">Angle</th>
-              <th title="How the angle is shown: DDD-MM-SS or decimal degrees. Switching it converts the angle for you; the measurement itself does not change.">Unit</th>
+              <th title="The angle actually measured in the field, before any adjustment -- accepts DDD-MM-SS (163-59-30) or a plain decimal degree">Angle (<span class="angular-unit">DDD-MM-SS</span>)</th>
               <th title="How precise you trust this angle to be (one standard deviation), always in arcseconds -- leave blank to use the project's default error model instead">Std dev (arcsec)</th>
               <th title="Optional note for your own reference -- never read by the adjustment">Note</th><th></th>
             </tr>
@@ -273,8 +277,8 @@
               <th title="A short name you pick for this row (e.g. d1) -- just a label, it has no effect on the adjustment">ID</th>
               <th title="The station the measurement was taken from">From</th>
               <th title="The point measured to">To</th>
-              <th title="The distance actually measured in the field, before any adjustment, in your project's linear unit">Distance</th>
-              <th title="How precise you trust this distance to be (one standard deviation, in your project's linear unit) -- leave blank to use the project's default error model instead">Std dev</th>
+              <th title="The distance actually measured in the field, before any adjustment, in your project's linear unit">Distance (<span class="linear-unit">m</span>)</th>
+              <th title="How precise you trust this distance to be (one standard deviation, in your project's linear unit) -- leave blank to use the project's default error model instead">Std dev (<span class="linear-unit">m</span>)</th>
               <th title="Optional note for your own reference -- never read by the adjustment">Note</th><th></th>
             </tr>
           </thead>
@@ -297,8 +301,7 @@
               <th title="A short name you pick for this row (e.g. az1) -- just a label, it has no effect on the adjustment">ID</th>
               <th title="The station the measurement was taken from">From</th>
               <th title="The point measured to">To</th>
-              <th title="The azimuth actually measured in the field, before any adjustment -- accepts DDD-MM-SS (036-52-12) or a plain decimal degree">Azimuth</th>
-              <th title="How the azimuth is shown: DDD-MM-SS or decimal degrees. Switching it converts the azimuth for you; the measurement itself does not change.">Unit</th>
+              <th title="The azimuth actually measured in the field, before any adjustment -- accepts DDD-MM-SS (036-52-12) or a plain decimal degree">Azimuth (<span class="angular-unit">DDD-MM-SS</span>)</th>
               <th title="How precise you trust this azimuth to be (one standard deviation), always in arcseconds -- leave blank to use the project's default error model instead">Std dev (arcsec)</th>
               <th title="Optional note for your own reference -- never read by the adjustment">Note</th><th></th>
             </tr>
@@ -375,8 +378,8 @@
         <table id="levelObsTable">
           <thead>
             <tr>
-              <th>ID</th><th>From</th><th>To</th><th>Value (&Delta;Elev)</th>
-              <th title="How precise you trust this height difference to be, in your project's linear unit -- leave blank to use the project's default leveling error model instead">Std dev</th><th>Note</th>
+              <th>ID</th><th>From</th><th>To</th><th>&Delta;Elev (<span class="linear-unit">m</span>)</th>
+              <th title="How precise you trust this height difference to be, in your project's linear unit -- leave blank to use the project's default leveling error model instead">Std dev (<span class="linear-unit">m</span>)</th><th>Note</th>
               <th title="Untick to exclude this observation from the adjustment without deleting it">Use</th><th></th>
             </tr>
           </thead>

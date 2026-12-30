@@ -70,8 +70,8 @@ from .stats import (
     variance_factor,
 )
 
-COORD_TOL_DEFAULT = 1e-5   # linear units; stop iterating once max|dx| is below this
-MAX_ITERATIONS_DEFAULT = 30
+COORD_TOL_DEFAULT = 1e-4   # linear units; stop iterating once max|dx| is below this
+MAX_ITERATIONS_DEFAULT = 20
 RANK_REL_TOL_DEFAULT = 1e-8
 
 

@@ -220,6 +220,7 @@ def adjust(req: AdjustRequest) -> dict:
         network, result,
         project_name=project_settings.name,
         angular_display_unit=project_settings.angular_display_unit,
+        linear_unit=project_settings.linear_unit,
     )
     return {"result": to_jsonable(result), "report": report_text}
 
@@ -292,7 +293,9 @@ def level_adjust(req: LevelAdjustRequest) -> dict:
     project_settings = _project_settings_from_schema(req.project)
     engine = LevelAdjustmentEngine(network, project_settings=project_settings)
     result = engine.run()
-    report_text = generate_level_report(network, result, project_name=req.project.name)
+    report_text = generate_level_report(
+        network, result, project_name=req.project.name, linear_unit=project_settings.linear_unit
+    )
     return {"result": to_jsonable(result), "report": report_text}
 
 
