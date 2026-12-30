@@ -100,6 +100,10 @@ one Excel workbook (**Get blank Excel template** gives you the layout), or
 `points.csv` / `observations.csv` (open **What goes in each column** for the
 format, also documented in `docs/ENGINE.md` §2 and `engine/io_csv.py`).
 
+![Import screen](docs/images/import.png)
+
+Everything you import lands in tables you can edit:
+
 ![Points and observations tables](docs/images/observations.png)
 
 ### Sharing this with someone else to try
@@ -108,8 +112,9 @@ There's no hosted version — everyone runs their
 own local copy, so each person's data stays on their own machine. Give
 them this repository (zip, `git clone`, however) and the commands
 above; `http://localhost:8000/` is local to their machine, not a link you
-can send. If they update their copy later (e.g. `git pull`), they just
-restart the `uvicorn` command — no separate build or cache-clearing step.
+can send. To update a copy later, run `git pull`, then
+`pip install -r requirements.txt` in case a new version needs another
+library (1.7.3 added one for Excel files), and restart the `uvicorn` command.
 
 ### Build the Mac app
 
@@ -158,8 +163,7 @@ steps for the common case of a sequential traverse:
   hand.
 * `angle` accepts plain decimal degrees or a DDD-MM-SS string, degrees
   zero-padded to 3 digits per survey convention (`163-59-30`, `009-15-30`,
-  `163°59'30"`) — a common field/export format this engine's own
-  observations.csv does not otherwise accept.
+  `163°59'30"`), the same as the other imported files.
 * Works for an **open** traverse, a **loop** traverse (last row repeats
   the first row's station id), and a **closed/link** traverse (last row is
   a second, already-known point) — all three are the same kind of network
@@ -357,7 +361,10 @@ anything?" above.
   pan and zoom. Leveling runs are drawn on it too, as dashed lines where
   the points have a Northing/Easting. Where they don't, the plot shows
   the leveling network as a diagram (not to scale) with each height
-  difference, its direction and the adjusted elevations.
+  difference, its direction and the adjusted elevations:
+
+  ![Leveling network drawn as a diagram](docs/images/leveling-plot.png)
+
 * Adjusted coordinates and the full adjustment report each open in their
   own scrollable window to review, then print, save as PDF, or save as
   CSV/text. The main window stays where it was.
