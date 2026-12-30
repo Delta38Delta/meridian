@@ -528,11 +528,18 @@ function renderLevelResultsObsTable(result) {
 
 $("exportLevelReportBtn").addEventListener("click", () => {
   if (!state.lastLevelReport) return;
-  downloadText("leveling_adjustment_report.txt", state.lastLevelReport);
+  showReport("Meridian Leveling Adjustment Report", "leveling_adjustment_report.txt", state.lastLevelReport);
 });
 
 function esc(s) {
   return String(s).replace(/"/g, "&quot;");
+}
+
+function escHtml(s) {
+  return String(s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
 }
 
 $("addPointBtn").addEventListener("click", () => {
@@ -701,6 +708,76 @@ function downloadText(filename, text) {
   URL.revokeObjectURL(url);
 }
 
+// In the packaged Mac app, pywebview's WKWebView backend does not support
+// <a download> the way a real browser does -- clicking it navigates the
+// whole window to the blob: URL instead of downloading, which looks like
+// a crash and leaves no way back to the app. showReport() opens the
+// report in its own native window instead (via desktop/app.py's Api
+// bridge), leaving the main window untouched. In a plain browser (dev
+// mode, no pywebview bridge) it opens a normal new tab/window, where
+// download already works fine.
+function buildReportHtml(title, filename, reportText) {
+  const t = escHtml(title);
+  const body = escHtml(reportText).replace(/^(={3,}.*|-{2,} .* -{2,}|-- .* --)$/gm, "<strong>$1</strong>");
+  return `<!doctype html>
+<html><head><meta charset="utf-8"><title>${t}</title>
+<style>
+  :root { color-scheme: light; }
+  body { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; line-height: 1.5;
+         background: #fbfbfa; color: #1b2430; margin: 0; padding: 24px 28px 48px; }
+  h1 { font-family: -apple-system, "Helvetica Neue", sans-serif; font-size: 1.1rem; margin: 0 0 4px; color: #0d2a4a; }
+  .toolbar { position: sticky; top: 0; background: #fbfbfa; padding: 10px 0 14px; margin-bottom: 10px;
+             border-bottom: 1px solid #dfe3e8; display: flex; align-items: center; gap: 10px; }
+  button { font-family: -apple-system, sans-serif; font-size: 13px; padding: 6px 14px; border-radius: 6px;
+           border: 1px solid #c7ccd4; background: #fff; cursor: pointer; }
+  button:hover { background: #f0f2f5; }
+  pre { white-space: pre-wrap; word-wrap: break-word; margin: 0; }
+  strong { color: #0d2a4a; }
+  .save-status { font-family: -apple-system, sans-serif; font-size: 12px; color: #567; }
+</style></head>
+<body>
+  <h1>${t}</h1>
+  <div class="toolbar">
+    <button onclick="window.print()">Print / Save as PDF</button>
+    <button onclick="saveReport()">Save as .txt&hellip;</button>
+    <span id="saveStatus" class="save-status"></span>
+  </div>
+  <pre>${body}</pre>
+  <script>
+    const REPORT_TEXT = ${JSON.stringify(reportText).replace(/<\/script/gi, "<\\/script")};
+    const REPORT_FILENAME = ${JSON.stringify(filename).replace(/<\/script/gi, "<\\/script")};
+    async function saveReport() {
+      const status = document.getElementById("saveStatus");
+      if (window.pywebview && window.pywebview.api && window.pywebview.api.save_text) {
+        const ok = await window.pywebview.api.save_text(REPORT_FILENAME, REPORT_TEXT);
+        status.textContent = ok ? "Saved." : "";
+      } else {
+        const blob = new Blob([REPORT_TEXT], { type: "text/plain" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url; a.download = REPORT_FILENAME; a.click();
+        URL.revokeObjectURL(url);
+      }
+    }
+  </script>
+</body></html>`;
+}
+
+async function showReport(title, filename, reportText) {
+  if (window.pywebview && window.pywebview.api && window.pywebview.api.show_report) {
+    await window.pywebview.api.show_report(title, buildReportHtml(title, filename, reportText));
+    return;
+  }
+  const w = window.open("", "_blank");
+  if (!w) {
+    downloadText(filename, reportText); // popup blocked -- fall back to a plain download
+    return;
+  }
+  w.document.open();
+  w.document.write(buildReportHtml(title, filename, reportText));
+  w.document.close();
+}
+
 $("exportCoordsBtn").addEventListener("click", () => {
   if (!state.lastResult) return;
   const points = state.lastResult.points || {};
@@ -714,7 +791,7 @@ $("exportCoordsBtn").addEventListener("click", () => {
 
 $("exportReportBtn").addEventListener("click", () => {
   if (!state.lastReport) return;
-  downloadText("adjustment_report.txt", state.lastReport);
+  showReport("Meridian Adjustment Report", "adjustment_report.txt", state.lastReport);
 });
 
 // ---------------------------------------------------------------------

@@ -53,6 +53,42 @@ def _wait_until_ready(port: int, timeout: float = 10.0) -> None:
     raise RuntimeError("Meridian's local server did not start in time")
 
 
+class Api:
+    """JS-callable bridge for packaged-app-only affordances (frontend/app.js
+    showReport()). pywebview's WKWebView backend does not support <a
+    download> the way a real browser does -- clicking it navigates the
+    whole window to the blob: URL instead of downloading, which looks
+    like a crash and leaves no way back to the app. These two methods are
+    the native-window replacement: a report opens in its own window
+    rather than replacing the main one, and "save" uses a real macOS
+    Save panel instead of a browser download."""
+
+    def show_report(self, title: str, html: str) -> None:
+        # Same Api instance (js_api=self), so the report window's own
+        # "Save as .txt" button can call save_text() too.
+        #
+        # A window created (via this js_api callback) *after* webview.start()
+        # has already run sometimes paints blank on macOS if given its real
+        # content directly in create_window(html=...) -- a known pywebview/
+        # WKWebView timing quirk. Giving it empty content up front and
+        # loading the real html once the window's `loaded` event fires
+        # reliably avoids it.
+        window = webview.create_window(
+            title, html="", width=820, height=780, min_size=(480, 360), js_api=self
+        )
+        window.events.loaded += lambda: window.load_html(html)
+
+    def save_text(self, suggested_name: str, text: str) -> bool:
+        window = webview.windows[-1]
+        result = window.create_file_dialog(webview.FileDialog.SAVE, save_filename=suggested_name)
+        if not result:
+            return False
+        path = result if isinstance(result, str) else result[0]
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return True
+
+
 def main() -> None:
     port = _free_port()
     threading.Thread(target=_run_server, args=(port,), daemon=True).start()
@@ -64,6 +100,7 @@ def main() -> None:
         width=1280,
         height=840,
         min_size=(900, 600),
+        js_api=Api(),
     )
     webview.start()
 
