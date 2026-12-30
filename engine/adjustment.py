@@ -42,6 +42,7 @@ Method summary (full derivation in docs/ENGINE.md):
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -151,6 +152,29 @@ class AdjustmentEngine:
         self.rank_rel_tol = rank_rel_tol
         self.flag_threshold = standardized_residual_flag_threshold
 
+    def _station_distance(self, id_a: str, id_b: str) -> float:
+        """Straight-line distance between two points' CURRENT (approximate
+        or already-adjusted) coordinates -- used only to scale a centering
+        error into an angular contribution below; a priori weights are
+        derived once from these starting coordinates and held fixed for the
+        whole adjustment, standard practice for linearized least squares
+        (see module docstring step 5)."""
+        a = self.network.points[id_a]
+        b = self.network.points[id_b]
+        return math.hypot(b.easting - a.easting, b.northing - a.northing)
+
+    def _centering_angular_arcsec(self, distance: float) -> float:
+        """A horizontal centering/setup uncertainty, converted to its
+        angular effect (arcsec) on a direction sighted over `distance`
+        (small-angle approximation: angle ~= opposite / adjacent). Returns
+        0.0 if no centering error is configured or `distance` is zero (a
+        self-referencing or coincident-point observation is already
+        rejected elsewhere; this just avoids a ZeroDivisionError here)."""
+        centering = self.project_settings.instrument_centering_std_dev
+        if not centering or distance <= 0:
+            return 0.0
+        return math.degrees(centering / distance) * 3600.0
+
     def _effective_std_dev(self, obs: Observation) -> tuple[float, AngleUnit]:
         """obs.std_dev if given, else the project's default a priori error
         model for this observation type (see engine/project.py). Raises
@@ -169,6 +193,10 @@ class AdjustmentEngine:
                     "distance error model configured (set one on the project start page)"
                 )
             sd = (constant or 0.0) + (ppm or 0.0) * 1e-6 * obs.value
+            centering = s.instrument_centering_std_dev
+            if centering:
+                # Both ends' centering assumed independent and equal.
+                sd = math.sqrt(sd ** 2 + 2 * centering ** 2)
             if sd <= 0:
                 raise ValueError(
                     f"Observation {obs.id}: the project's default distance error model resolves "
@@ -176,12 +204,25 @@ class AdjustmentEngine:
                 )
             return sd, AngleUnit.DEGREES  # unit is irrelevant for DISTANCE; kept for signature symmetry
         if obs.obs_type == ObservationType.AZIMUTH:
+            direction = s.instrument_direction_std_dev_arcsec
+            if direction is not None:
+                c = self._centering_angular_arcsec(self._station_distance(obs.from_point, obs.to_point))
+                sd = math.sqrt(direction ** 2 + 2 * c ** 2)  # centering at both ends
+                return sd, AngleUnit.SECONDS
             sd = s.default_azimuth_std_dev_arcsec
             if sd is None:
                 raise ValueError(
                     f"Observation {obs.id}: no std_dev given, and the project has no default "
                     "azimuth precision configured (set one on the project start page)"
                 )
+            return sd, AngleUnit.SECONDS
+        direction = s.instrument_direction_std_dev_arcsec
+        if direction is not None:
+            c_bs = self._centering_angular_arcsec(self._station_distance(obs.from_point, obs.to_point))
+            c_fs = self._centering_angular_arcsec(self._station_distance(obs.from_point, obs.at_point))
+            # An angle right is the difference of two independent directions
+            # (backsight, foresight), each carrying `direction`'s std_dev.
+            sd = math.sqrt(2 * direction ** 2 + c_bs ** 2 + c_fs ** 2)
             return sd, AngleUnit.SECONDS
         sd = s.default_angle_std_dev_arcsec
         if sd is None:

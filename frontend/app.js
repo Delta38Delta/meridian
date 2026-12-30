@@ -2,6 +2,14 @@
 // backend under /api/*. State lives in `state`; every mutation goes
 // through the render* functions so the DOM never drifts from the data.
 
+// Single source of truth for the version shown in both the page <title>
+// and the topbar's "#appVersion" span below -- no templating/build step
+// here, so bump this AND desktop/meridian.spec's two "1.3.1" strings
+// together on every release (see "Build the Mac app" in README.md).
+const MERIDIAN_VERSION = "1.3.1";
+document.title = `Meridian v${MERIDIAN_VERSION} \u2014 Survey Network Adjustment`;
+document.getElementById("appVersion").textContent = `v${MERIDIAN_VERSION}`;
+
 const state = {
   points: [],        // { id, easting, northing, kind, description, std_dev, elevation, elevation_kind, elevation_std_dev }
                      // std_dev: only meaningful when kind="fixed" -- null/absent means
@@ -39,6 +47,9 @@ function buildProjectPayload() {
     default_distance_std_dev_ppm: blankToNull($("projDistPpm").value),
     default_angle_std_dev_arcsec: blankToNull($("projAngleArcsec").value),
     default_azimuth_std_dev_arcsec: blankToNull($("projAzimuthArcsec").value),
+    default_level_std_dev: blankToNull($("projLevelStdDev").value),
+    instrument_direction_std_dev_arcsec: blankToNull($("projDirectionArcsec").value),
+    instrument_centering_std_dev: blankToNull($("projCenteringStdDev").value),
   };
 }
 
@@ -46,6 +57,7 @@ function showMainApp() {
   $("startPageWrap").hidden = true;
   $("mainApp").hidden = false;
   $("editProjectBtn").hidden = false;
+  renderObsTables(); // Angular display may have changed since the last render
 }
 
 function showStartPage() {
@@ -77,6 +89,7 @@ async function mergeImportCsv(pointsCsv, observationsCsv) {
     body: JSON.stringify({
       existing_points: existingPointsPayload(),
       existing_observations: existingObservationsPayload(),
+      existing_level_observations: existingLevelObservationsPayload(),
       points_csv: pointsCsv,
       observations_csv: observationsCsv,
     }),
@@ -89,9 +102,11 @@ async function mergeImportCsv(pointsCsv, observationsCsv) {
   }
   body.new_points.forEach((p) => state.points.push({ ...p }));
   body.new_observations.forEach((o) => state.observations.push({ ...o }));
+  body.new_level_observations.forEach((o) => state.levelObservations.push({ ...o }));
   showImportErrors([]);
   renderPointsTable();
-  renderObsTable();
+  renderObsTables();
+  renderLevelObsTable();
   renderPlot();
   return true;
 }
@@ -141,7 +156,7 @@ $("clearBtn").addEventListener("click", () => {
   $("levelRunErrors").textContent = "";
   $("levelResultsPanel").hidden = true;
   renderPointsTable();
-  renderObsTable();
+  renderObsTables();
   renderLevelObsTable();
   renderPlot();
 });
@@ -167,7 +182,8 @@ function existingPointsPayload() {
 function existingLevelObservationsPayload() {
   return state.levelObservations.map((o) => ({
     id: o.id, from_point: o.from_point, to_point: o.to_point,
-    value: Number(o.value), std_dev: Number(o.std_dev),
+    value: Number(o.value),
+    std_dev: o.std_dev != null && o.std_dev !== "" ? Number(o.std_dev) : null,
     note: o.note || "", enabled: o.enabled !== false,
   }));
 }
@@ -231,7 +247,7 @@ $("traverseAddBtn").addEventListener("click", async () => {
   body.new_points.forEach((p) => state.points.push({ ...p }));
   body.new_observations.forEach((o) => state.observations.push({ ...o }));
   renderPointsTable();
-  renderObsTable();
+  renderObsTables();
   renderPlot();
 });
 
@@ -326,53 +342,158 @@ function renderPointsTable() {
   });
 }
 
-function renderObsTable() {
-  const tbody = $("obsTable").querySelector("tbody");
-  tbody.innerHTML = "";
+// Decimal degrees <-> "DDD-MM-SS.ss" (degrees zero-padded to 3 digits,
+// per survey convention). Mirrors engine/traverse.py's parse_angle_value()
+// and engine/project.py's format_dms() exactly -- see those for why.
+function parseAngleOrDecimal(raw) {
+  let s = (raw ?? "").toString().trim();
+  if (!s) throw new Error("empty angle value");
+  // A word processor/PDF's "smart" typography, or macOS's own text
+  // substitution inside a WKWebView-based text field (which the packaged
+  // desktop app uses), can silently turn a typed "-" into an en dash, em
+  // dash, or true minus sign -- normalize all of these to a plain hyphen
+  // first, so "234–11–34" parses exactly like "234-11-34" instead of
+  // failing as "not a valid angle" (mirrors engine/traverse.py's
+  // parse_angle_value / _DASH_LOOKALIKES).
+  s = s.replace(/[\u2010\u2011\u2012\u2013\u2014\u2212]/g, "-");
+  const asNum = Number(s);
+  if (!Number.isNaN(asNum)) return asNum;
+  const negative = s.startsWith("-");
+  const body = negative ? s.slice(1) : s;
+  const cleaned = body.replace(/[°'"dmsDMS:]/g, " ").replace(/-/g, " ").trim();
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length < 1 || parts.length > 3) {
+    throw new Error(`angle value '${raw}' is not a decimal degree or a DDD-MM-SS string (deg[-min[-sec]])`);
+  }
+  const nums = parts.map(Number);
+  if (nums.some((n) => Number.isNaN(n))) {
+    throw new Error(`angle value '${raw}' is not a decimal degree or a DDD-MM-SS string (deg[-min[-sec]])`);
+  }
+  const value = (nums[0] || 0) + (nums[1] || 0) / 60 + (nums[2] || 0) / 3600;
+  return negative ? -value : value;
+}
+
+function decimalDegreesToDms(valueDeg) {
+  const negative = valueDeg < 0;
+  const v = Math.abs(valueDeg);
+  let deg = Math.floor(v);
+  let rem = (v - deg) * 60;
+  let minutes = Math.floor(rem);
+  let seconds = (rem - minutes) * 60;
+  if (seconds >= 59.995) { // matches format_dms()'s rounding guard
+    seconds = 0;
+    minutes += 1;
+    if (minutes >= 60) { minutes = 0; deg += 1; }
+  }
+  const pad = (n, w) => String(n).padStart(w, "0");
+  return `${negative ? "-" : ""}${pad(deg, 3)}-${pad(minutes, 2)}-${seconds.toFixed(2).padStart(5, "0")}`;
+}
+
+function obsAngleFieldIsDms() {
+  return $("projAngularUnit").value === "dms";
+}
+
+// Shared row body for the three per-type Observations tables: ID, Note,
+// Use (untick to disable), and the row-delete button are the same
+// everywhere; `fields` supplies the type-specific cells in between.
+function obsRowHtml(o, fields) {
+  return `
+    <td class="use-cell"><input type="checkbox" data-f="enabled" ${o.enabled === false ? "" : "checked"} title="Untick to exclude this observation from the adjustment without deleting it"/></td>
+    <td><input value="${esc(o.id)}" data-f="id"/></td>
+    ${fields}
+    <td><input value="${esc(o.note || "")}" data-f="note"/></td>
+    <td><button class="row-delete" title="Delete observation">&times;</button></td>
+  `;
+}
+
+function obsAngleValueCell(o) {
+  const isDms = obsAngleFieldIsDms();
+  const display = isDms ? decimalDegreesToDms(o.value) : o.value;
+  return `<input type="${isDms ? "text" : "number"}" ${isDms ? "" : 'step="any"'} value="${esc(display)}" data-f="value"/>`;
+}
+
+function wireObsRow(tr, o, idx, { angleValue = false } = {}) {
+  if (o.enabled === false) tr.classList.add("obs-disabled");
+  tr.querySelectorAll("[data-f]").forEach((el) => {
+    el.addEventListener("change", (e) => {
+      const f = e.target.dataset.f;
+      if (f === "value" && angleValue) {
+        try {
+          o.value = parseAngleOrDecimal(e.target.value);
+          e.target.classList.remove("field-error");
+          e.target.title = "";
+        } catch (err) {
+          e.target.classList.add("field-error");
+          e.target.title = err.message;
+          return; // keep the raw (invalid) text on screen; don't touch state or re-render
+        }
+      } else if (f === "value") {
+        o.value = parseFloat(e.target.value);
+      } else if (f === "std_dev") {
+        o.std_dev = e.target.value === "" ? null : parseFloat(e.target.value);
+      } else if (f === "enabled") {
+        o.enabled = e.target.checked;
+      } else {
+        o[f] = e.target.value;
+      }
+      if (f === "enabled") renderObsTables(); // toggle disabled-row styling
+    });
+  });
+  tr.querySelector(".row-delete").addEventListener("click", () => {
+    state.observations.splice(idx, 1);
+    renderObsTables();
+  });
+}
+
+function renderObsTables() {
+  const angleBody = $("angleObsTable").querySelector("tbody");
+  const distBody = $("distanceObsTable").querySelector("tbody");
+  const azBody = $("azimuthObsTable").querySelector("tbody");
+  angleBody.innerHTML = ""; distBody.innerHTML = ""; azBody.innerHTML = "";
+
   state.observations.forEach((o, idx) => {
     const tr = document.createElement("tr");
-    const isAngle = o.obs_type === "angle";
-    tr.innerHTML = `
-      <td><input value="${esc(o.id)}" data-f="id"/></td>
-      <td>
-        <select data-f="obs_type">
-          <option value="distance" ${o.obs_type === "distance" ? "selected" : ""}>distance (D)</option>
-          <option value="azimuth" ${o.obs_type === "azimuth" ? "selected" : ""}>azimuth</option>
-          <option value="angle" ${o.obs_type === "angle" ? "selected" : ""}>angle (A)</option>
-        </select>
-      </td>
-      <td><input value="${esc(o.from_point)}" data-f="from_point" title="station (for angle)"/></td>
-      <td><input value="${esc(o.to_point)}" data-f="to_point" title="backsight (for angle)"/></td>
-      <td><input value="${esc(o.at_point || "")}" data-f="at_point" title="foresight (angle only)" ${isAngle ? "" : "disabled placeholder='n/a'"}/></td>
-      <td><input type="number" step="any" value="${o.value}" data-f="value"/></td>
-      <td><input type="number" step="any" value="${o.std_dev ?? ""}" data-f="std_dev" placeholder="(project default)"/></td>
-      <td>
-        <select data-f="std_dev_unit" ${o.obs_type === "distance" ? "disabled" : ""}>
-          <option value="sec" ${o.std_dev_unit === "sec" ? "selected" : ""}>arcsec</option>
-          <option value="deg" ${o.std_dev_unit === "deg" ? "selected" : ""}>deg</option>
-        </select>
-      </td>
-      <td><input value="${esc(o.note || "")}" data-f="note"/></td>
-      <td class="use-cell"><input type="checkbox" data-f="enabled" ${o.enabled === false ? "" : "checked"} title="Untick to exclude this observation from the adjustment without deleting it"/></td>
-      <td><button class="row-delete" title="Delete observation">&times;</button></td>
-    `;
-    if (o.enabled === false) tr.classList.add("obs-disabled");
-    tr.querySelectorAll("[data-f]").forEach((el) => {
-      el.addEventListener("change", (e) => {
-        const f = e.target.dataset.f;
-        let v = e.target.value;
-        if (f === "value") v = parseFloat(v);
-        if (f === "std_dev") v = v === "" ? null : parseFloat(v);
-        if (f === "enabled") v = e.target.checked;
-        o[f] = v;
-        if (f === "obs_type" || f === "enabled") renderObsTable(); // toggle at_point / unit enabling, disabled styling
-      });
-    });
-    tr.querySelector(".row-delete").addEventListener("click", () => {
-      state.observations.splice(idx, 1);
-      renderObsTable();
-    });
-    tbody.appendChild(tr);
+    if (o.obs_type === "angle") {
+      tr.innerHTML = obsRowHtml(o, `
+        <td><input value="${esc(o.from_point)}" data-f="from_point" title="station (instrument setup)"/></td>
+        <td><input value="${esc(o.to_point)}" data-f="to_point" title="backsight"/></td>
+        <td><input value="${esc(o.at_point || "")}" data-f="at_point" title="foresight"/></td>
+        <td>${obsAngleValueCell(o)}</td>
+        <td><input type="number" step="any" value="${o.std_dev ?? ""}" data-f="std_dev" placeholder="(project default)"/></td>
+        <td>
+          <select data-f="std_dev_unit">
+            <option value="sec" ${o.std_dev_unit === "sec" ? "selected" : ""}>arcsec</option>
+            <option value="deg" ${o.std_dev_unit === "deg" ? "selected" : ""}>deg</option>
+          </select>
+        </td>
+      `);
+      wireObsRow(tr, o, idx, { angleValue: true });
+      angleBody.appendChild(tr);
+    } else if (o.obs_type === "distance") {
+      tr.innerHTML = obsRowHtml(o, `
+        <td><input value="${esc(o.from_point)}" data-f="from_point"/></td>
+        <td><input value="${esc(o.to_point)}" data-f="to_point"/></td>
+        <td><input type="number" step="any" value="${o.value}" data-f="value"/></td>
+        <td><input type="number" step="any" value="${o.std_dev ?? ""}" data-f="std_dev" placeholder="(project default)"/></td>
+      `);
+      wireObsRow(tr, o, idx);
+      distBody.appendChild(tr);
+    } else { // azimuth
+      tr.innerHTML = obsRowHtml(o, `
+        <td><input value="${esc(o.from_point)}" data-f="from_point"/></td>
+        <td><input value="${esc(o.to_point)}" data-f="to_point"/></td>
+        <td>${obsAngleValueCell(o)}</td>
+        <td><input type="number" step="any" value="${o.std_dev ?? ""}" data-f="std_dev" placeholder="(project default)"/></td>
+        <td>
+          <select data-f="std_dev_unit">
+            <option value="sec" ${o.std_dev_unit === "sec" ? "selected" : ""}>arcsec</option>
+            <option value="deg" ${o.std_dev_unit === "deg" ? "selected" : ""}>deg</option>
+          </select>
+        </td>
+      `);
+      wireObsRow(tr, o, idx, { angleValue: true });
+      azBody.appendChild(tr);
+    }
   });
 }
 
@@ -390,7 +511,7 @@ function renderLevelObsTable() {
       <td><input value="${esc(o.from_point)}" data-f="from_point"/></td>
       <td><input value="${esc(o.to_point)}" data-f="to_point"/></td>
       <td><input type="number" step="any" value="${o.value}" data-f="value"/></td>
-      <td><input type="number" step="any" value="${o.std_dev}" data-f="std_dev"/></td>
+      <td><input type="number" step="any" value="${o.std_dev ?? ""}" data-f="std_dev" placeholder="(project default)"/></td>
       <td><input value="${esc(o.note || "")}" data-f="note"/></td>
       <td class="use-cell"><input type="checkbox" data-f="enabled" ${o.enabled === false ? "" : "checked"} title="Untick to exclude this observation from the adjustment without deleting it"/></td>
       <td><button class="row-delete" title="Delete level observation">&times;</button></td>
@@ -400,7 +521,8 @@ function renderLevelObsTable() {
       el.addEventListener("change", (e) => {
         const f = e.target.dataset.f;
         let v = e.target.value;
-        if (f === "value" || f === "std_dev") v = parseFloat(v);
+        if (f === "value") v = parseFloat(v);
+        if (f === "std_dev") v = v === "" ? null : parseFloat(v);
         if (f === "enabled") v = e.target.checked;
         o[f] = v;
         if (f === "enabled") renderLevelObsTable(); // toggle disabled styling
@@ -417,7 +539,7 @@ function renderLevelObsTable() {
 $("addLevelObsBtn").addEventListener("click", () => {
   state.levelObservations.push({
     id: `L${state.levelObservations.length + 1}`, from_point: "", to_point: "",
-    value: 0, std_dev: 0.01, note: "", enabled: true,
+    value: 0, std_dev: null, note: "", enabled: true,
   });
   renderLevelObsTable();
 });
@@ -591,12 +713,32 @@ $("addPointBtn").addEventListener("click", () => {
   renderPointsTable();
 });
 
-$("addObsBtn").addEventListener("click", () => {
+function nextObsId(prefix) {
+  return `${prefix}${state.observations.length + 1}`;
+}
+
+$("addAngleObsBtn").addEventListener("click", () => {
   state.observations.push({
-    id: `O${state.observations.length + 1}`, obs_type: "distance", from_point: "", to_point: "",
+    id: nextObsId("a"), obs_type: "angle", from_point: "", to_point: "",
+    at_point: "", value: 0, std_dev: null, std_dev_unit: "sec", note: "", enabled: true,
+  });
+  renderObsTables();
+});
+
+$("addDistanceObsBtn").addEventListener("click", () => {
+  state.observations.push({
+    id: nextObsId("d"), obs_type: "distance", from_point: "", to_point: "",
     at_point: null, value: 0, std_dev: null, std_dev_unit: "sec", note: "", enabled: true,
   });
-  renderObsTable();
+  renderObsTables();
+});
+
+$("addAzimuthObsBtn").addEventListener("click", () => {
+  state.observations.push({
+    id: nextObsId("az"), obs_type: "azimuth", from_point: "", to_point: "",
+    at_point: null, value: 0, std_dev: null, std_dev_unit: "sec", note: "", enabled: true,
+  });
+  renderObsTables();
 });
 
 // ---------------------------------------------------------------------
@@ -1029,5 +1171,5 @@ $("resetViewBtn").addEventListener("click", () => {
 
 // Initial render.
 renderPointsTable();
-renderObsTable();
+renderObsTables();
 renderPlot();

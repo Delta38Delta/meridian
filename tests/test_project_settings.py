@@ -37,6 +37,8 @@ def test_project_settings_rejects_negative_default_error_model_values():
         ProjectSettings(default_distance_std_dev_constant=-1.0)
     with pytest.raises(ValueError):
         ProjectSettings(default_angle_std_dev_arcsec=-2.0)
+    with pytest.raises(ValueError):
+        ProjectSettings(default_level_std_dev=-0.01)
 
 
 # ---------------------------------------------------------------------------
@@ -130,6 +132,113 @@ def test_angle_and_azimuth_defaults_used_when_blank():
     sd_ang, unit_ang = engine._effective_std_dev(ang)
     assert (sd_az, unit_az) == (1.5, AngleUnit.SECONDS)
     assert (sd_ang, unit_ang) == (2.5, AngleUnit.SECONDS)
+
+
+# ---------------------------------------------------------------------------
+# Instrument profile: direction std dev + centering error (derives
+# angle/azimuth defaults from an instrument spec sheet; see
+# engine/project.py's module docstring for the formulas being verified here)
+# ---------------------------------------------------------------------------
+
+def _az_and_angle_net():
+    # A(0,0), B(1,1), C(1,0) -- dist(A,B) = sqrt(2), dist(A,C) = 1.0.
+    az = Observation(
+        id="az1", obs_type=ObservationType.AZIMUTH, from_point="A", to_point="B", value=45.0, std_dev=None)
+    ang = Observation(
+        id="ang1", obs_type=ObservationType.ANGLE, from_point="A", to_point="B", at_point="C",
+        value=90.0, std_dev=None)
+    net = Network()
+    net.add_point(Point("A", 0.0, 0.0, PointKind.FIXED))
+    net.add_point(Point("B", 1.0, 1.0, PointKind.FIXED))
+    net.add_point(Point("C", 1.0, 0.0, PointKind.FIXED))
+    net.observations = [az, ang]
+    return net, az, ang
+
+
+def test_instrument_direction_std_dev_derives_azimuth_and_angle_defaults():
+    net, az, ang = _az_and_angle_net()
+    settings = ProjectSettings(instrument_direction_std_dev_arcsec=1.4)
+    engine = AdjustmentEngine(net, project_settings=settings)
+
+    sd_az, unit_az = engine._effective_std_dev(az)
+    sd_ang, unit_ang = engine._effective_std_dev(ang)
+
+    assert unit_az == AngleUnit.SECONDS
+    assert unit_ang == AngleUnit.SECONDS
+    assert sd_az == pytest.approx(1.4)  # azimuth = a single direction
+    assert sd_ang == pytest.approx(1.4 * math.sqrt(2))  # angle = difference of two directions
+
+
+def test_instrument_direction_std_dev_overrides_flat_angle_azimuth_defaults():
+    net, az, ang = _az_and_angle_net()
+    # Flat defaults are absurdly large -- would wreck any solve if used --
+    # proving the instrument profile takes over instead of merely adding in.
+    settings = ProjectSettings(
+        instrument_direction_std_dev_arcsec=1.4,
+        default_azimuth_std_dev_arcsec=99.0,
+        default_angle_std_dev_arcsec=99.0,
+    )
+    engine = AdjustmentEngine(net, project_settings=settings)
+    sd_az, _ = engine._effective_std_dev(az)
+    sd_ang, _ = engine._effective_std_dev(ang)
+    assert sd_az == pytest.approx(1.4)
+    assert sd_ang == pytest.approx(1.4 * math.sqrt(2))
+
+
+def test_instrument_centering_adds_distance_scaled_budget_to_azimuth_and_angle():
+    net, az, ang = _az_and_angle_net()
+    direction = 1.4
+    centering = 0.01
+    settings = ProjectSettings(instrument_direction_std_dev_arcsec=direction, instrument_centering_std_dev=centering)
+    engine = AdjustmentEngine(net, project_settings=settings)
+
+    dist_ab = math.hypot(1.0, 1.0)  # A -> B, sqrt(2)
+    dist_ac = 1.0                   # A -> C
+
+    def centering_arcsec(d):
+        return math.degrees(centering / d) * 3600.0
+
+    expected_az = math.sqrt(direction ** 2 + 2 * centering_arcsec(dist_ab) ** 2)
+    expected_ang = math.sqrt(2 * direction ** 2 + centering_arcsec(dist_ab) ** 2 + centering_arcsec(dist_ac) ** 2)
+
+    sd_az, _ = engine._effective_std_dev(az)
+    sd_ang, _ = engine._effective_std_dev(ang)
+    assert sd_az == pytest.approx(expected_az)
+    assert sd_ang == pytest.approx(expected_ang)
+
+
+def test_instrument_centering_adds_to_distance_default_independent_of_direction():
+    net = Network()
+    net.add_point(Point("A", 0.0, 0.0, PointKind.FIXED))
+    net.add_point(Point("B", 1000.0, 0.0, PointKind.FIXED))
+    obs = Observation(
+        id="d_AB", obs_type=ObservationType.DISTANCE, from_point="A", to_point="B", value=1000.0, std_dev=None)
+    net.observations = [obs]
+    # No instrument_direction_std_dev_arcsec set -- centering still applies
+    # to distances, since it's a separate physical effect from direction
+    # precision.
+    settings = ProjectSettings(
+        default_distance_std_dev_constant=0.01, default_distance_std_dev_ppm=5.0, instrument_centering_std_dev=0.002)
+    engine = AdjustmentEngine(net, project_settings=settings)
+    sd, _ = engine._effective_std_dev(obs)
+    base = 0.01 + 5.0 * 1e-6 * 1000.0  # 0.015, as in the plain ppm test above
+    expected = math.sqrt(base ** 2 + 2 * 0.002 ** 2)
+    assert sd == pytest.approx(expected)
+
+
+def test_instrument_profile_absent_falls_back_to_flat_defaults_unchanged():
+    net, az, ang = _az_and_angle_net()
+    settings = ProjectSettings(default_azimuth_std_dev_arcsec=1.5, default_angle_std_dev_arcsec=2.5)
+    engine = AdjustmentEngine(net, project_settings=settings)
+    assert engine._effective_std_dev(az) == (1.5, AngleUnit.SECONDS)
+    assert engine._effective_std_dev(ang) == (2.5, AngleUnit.SECONDS)
+
+
+def test_project_settings_rejects_negative_instrument_profile_values():
+    with pytest.raises(ValueError):
+        ProjectSettings(instrument_direction_std_dev_arcsec=-1.0)
+    with pytest.raises(ValueError):
+        ProjectSettings(instrument_centering_std_dev=-0.001)
 
 
 def test_missing_std_dev_with_no_default_is_a_clean_result_not_a_crash():

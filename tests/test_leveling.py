@@ -16,6 +16,8 @@ from engine.leveling import (
     LevelObservation,
 )
 from engine.model import Point, PointKind
+from engine.project import ProjectSettings
+from engine.report import generate_level_report
 
 
 def level_obs(oid, p_from, p_to, value, sigma=0.01, enabled=True):
@@ -253,3 +255,91 @@ def test_level_network_rejects_unknown_point_id():
     net.points["A"] = Point("A", 0.0, 0.0, elevation=0.0, elevation_kind=PointKind.FIXED)
     with pytest.raises(ValueError, match="unknown point id"):
         net.add_observation(level_obs("d_AP", "A", "GHOST", 1.0))
+
+
+# ---------------------------------------------------------------------------
+# Project-default std_dev fallback (mirrors test_project_settings.py's
+# coverage of the 2D horizontal engine's own fallback).
+# ---------------------------------------------------------------------------
+
+def test_missing_std_dev_with_no_project_default_is_reported_cleanly():
+    net = LevelNetwork()
+    net.points["A"] = Point("A", 0.0, 0.0, elevation=100.0, elevation_kind=PointKind.FIXED)
+    net.points["B"] = Point("B", 0.0, 0.0, elevation=106.0, elevation_kind=PointKind.FIXED)
+    net.points["P"] = Point("P", 0.0, 0.0, elevation_kind=PointKind.FREE)
+    net.add_observation(LevelObservation(id="d_AP", from_point="A", to_point="P", value=2.01, std_dev=None))
+    net.add_observation(LevelObservation(id="d_PB", from_point="P", to_point="B", value=3.98, std_dev=None))
+
+    result = LevelAdjustmentEngine(net).run()
+
+    assert result.status == LevelAdjustmentStatus.MISSING_STD_DEV
+    assert not result.is_valid
+    assert "d_AP" in result.message and "d_PB" in result.message
+
+
+def test_project_default_level_std_dev_matches_explicit_value():
+    def build_net():
+        net = LevelNetwork()
+        net.points["A"] = Point("A", 0.0, 0.0, elevation=100.0, elevation_kind=PointKind.FIXED)
+        net.points["B"] = Point("B", 0.0, 0.0, elevation=106.0, elevation_kind=PointKind.FIXED)
+        net.points["P"] = Point("P", 0.0, 0.0, elevation_kind=PointKind.FREE)
+        return net
+
+    explicit_net = build_net()
+    explicit_net.add_observation(level_obs("d_AP", "A", "P", 2.01, sigma=0.01))
+    explicit_net.add_observation(level_obs("d_PB", "P", "B", 3.98, sigma=0.01))
+    explicit_result = LevelAdjustmentEngine(explicit_net).run()
+
+    default_net = build_net()
+    default_net.add_observation(LevelObservation(id="d_AP", from_point="A", to_point="P", value=2.01, std_dev=None))
+    default_net.add_observation(LevelObservation(id="d_PB", from_point="P", to_point="B", value=3.98, std_dev=None))
+    settings = ProjectSettings(default_level_std_dev=0.01)
+    default_result = LevelAdjustmentEngine(default_net, project_settings=settings).run()
+
+    assert default_result.status == LevelAdjustmentStatus.CONVERGED
+    assert default_result.points["P"].elevation == pytest.approx(explicit_result.points["P"].elevation)
+    assert default_result.variance_factor.sigma0_squared == pytest.approx(
+        explicit_result.variance_factor.sigma0_squared
+    )
+
+
+def test_an_explicit_std_dev_wins_over_the_project_default():
+    net = LevelNetwork()
+    net.points["A"] = Point("A", 0.0, 0.0, elevation=100.0, elevation_kind=PointKind.FIXED)
+    net.points["B"] = Point("B", 0.0, 0.0, elevation=106.0, elevation_kind=PointKind.FIXED)
+    net.points["P"] = Point("P", 0.0, 0.0, elevation_kind=PointKind.FREE)
+    net.add_observation(level_obs("d_AP", "A", "P", 2.01, sigma=0.01))
+    net.add_observation(level_obs("d_PB", "P", "B", 3.98, sigma=0.01))
+    # A wildly different default would change the result if it were used --
+    # it must not be, since both observations specify their own std_dev.
+    settings = ProjectSettings(default_level_std_dev=50.0)
+
+    result = LevelAdjustmentEngine(net, project_settings=settings).run()
+
+    # Both legs carry equal explicit std_dev (0.01), so the +0.01 misclosure
+    # (2.01 + 3.98 = 5.99 against a true 6.00 span) splits evenly -- 102.015,
+    # not the naive forward-computed 102.01. The point of this test is that
+    # this is UNCHANGED by the wildly different default_level_std_dev=50.0,
+    # since both observations specify their own std_dev.
+    assert result.status == LevelAdjustmentStatus.CONVERGED
+    assert result.points["P"].elevation == pytest.approx(102.015, abs=1e-6)
+
+
+def test_report_does_not_crash_when_an_observation_has_no_explicit_std_dev():
+    # Regression: generate_level_report formatted o.std_dev directly with
+    # "%.4f", which crashed (TypeError) once std_dev became Optional and a
+    # row relies on the project default instead of its own value.
+    net = LevelNetwork()
+    net.points["A"] = Point("A", 0.0, 0.0, elevation=100.0, elevation_kind=PointKind.FIXED)
+    net.points["B"] = Point("B", 0.0, 0.0, elevation=106.0, elevation_kind=PointKind.FIXED)
+    net.points["P"] = Point("P", 0.0, 0.0, elevation_kind=PointKind.FREE)
+    net.add_observation(LevelObservation(id="d_AP", from_point="A", to_point="P", value=2.01, std_dev=None))
+    net.add_observation(level_obs("d_PB", "P", "B", 3.98, sigma=0.01))
+    settings = ProjectSettings(default_level_std_dev=0.01)
+
+    result = LevelAdjustmentEngine(net, project_settings=settings).run()
+    report = generate_level_report(net, result)
+
+    assert result.status == LevelAdjustmentStatus.CONVERGED
+    assert "(default)" in report
+    assert "d_AP" in report

@@ -26,6 +26,48 @@ AdjustmentEngine._effective_std_dev in engine/adjustment.py) -- an
 explicit std_dev on a row always wins. Leaving all of a type's relevant
 default(s) unset means that type's observations MUST specify std_dev
 themselves; the adjustment reports a clear error rather than guessing.
+
+`instrument_direction_std_dev_arcsec` and `instrument_centering_std_dev`
+are an optional, more realistic alternative to the flat
+`default_angle_std_dev_arcsec` / `default_azimuth_std_dev_arcsec`
+fields above, modeled on how Star*Net derives a priori precision from a
+total station's own ISO 17123 spec sheet rather than one flat guessed
+number per type:
+
+* `instrument_direction_std_dev_arcsec` is the instrument's SINGLE-FACE
+  direction standard deviation (arcsec) -- e.g. an ISO 17123-3 spec
+  sheet value, which is for a *dual-face* direction, already multiplied
+  by sqrt(2) to get the single-face number Meridian wants here. When
+  this is set, it DERIVES the azimuth default (= this value directly,
+  since an azimuth is a single direction) and the angle default (=
+  this value * sqrt(2), since an angle right is the *difference* of
+  two independent directions) -- taking over from
+  `default_azimuth_std_dev_arcsec` / `default_angle_std_dev_arcsec`
+  for those two types entirely. Leave it unset to keep using the flat
+  fields exactly as before.
+* `instrument_centering_std_dev` (project linear unit) is a combined
+  horizontal centering/setup uncertainty -- "how confident are you that
+  the instrument and target are exactly over their points" -- applied
+  as an *additional* RSS'd error-budget term, independent of whether
+  `instrument_direction_std_dev_arcsec` is set:
+  * DISTANCE: added directly in linear units (both ends' centering
+    assumed independent and equal).
+  * ANGLE / AZIMUTH: converted to an angular contribution via
+    `centering / sighted_distance` (small-angle approximation, using
+    each point's current coordinates) for every direction sighted, then
+    RSS'd in -- so the same centering uncertainty produces a *larger*
+    angular effect on a short sight than a long one, same as the real
+    physics.
+
+  This is a deliberately simplified model (no attempt to account for
+  the partial correlation between two directions sharing the same
+  instrument setup) -- exactly the kind of simplification the Star*Net
+  tutorial this was modeled on describes making itself, rather than
+  doing full first-principles calculus for every edge case. It is
+  still only an a priori *random*-error std_dev, same caveat as the
+  flat defaults above -- see docs/ENGINE.md §9 "Known limitations" for
+  why this is not a systematic error model (EDM scale/offset, circle
+  graduation, etc.), which Meridian does not have.
 """
 
 from __future__ import annotations
@@ -51,6 +93,9 @@ _DEFAULT_FIELDS = (
     "default_distance_std_dev_ppm",
     "default_angle_std_dev_arcsec",
     "default_azimuth_std_dev_arcsec",
+    "default_level_std_dev",
+    "instrument_direction_std_dev_arcsec",
+    "instrument_centering_std_dev",
 )
 
 
@@ -65,6 +110,10 @@ class ProjectSettings:
     default_distance_std_dev_ppm: Optional[float] = None        # parts-per-million of the distance value
     default_angle_std_dev_arcsec: Optional[float] = None
     default_azimuth_std_dev_arcsec: Optional[float] = None
+    default_level_std_dev: Optional[float] = None                # project linear unit; see engine/leveling.py
+                                                                   # LevelAdjustmentEngine._effective_std_dev
+    instrument_direction_std_dev_arcsec: Optional[float] = None   # single-face direction std dev; see above
+    instrument_centering_std_dev: Optional[float] = None          # project linear unit; see above
 
     def __post_init__(self) -> None:
         if not (0.0 < self.confidence_level < 1.0):

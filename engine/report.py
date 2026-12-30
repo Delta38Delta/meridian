@@ -258,8 +258,9 @@ def generate_level_report(
     w("-- Input height-difference observations --")
     w(f"{'id':<15}{'from':<8}{'to':<8}{'value':>14}{'std dev':>12}")
     for o in network.observations:
+        std_dev_str = f"{o.std_dev:.4f}" if o.std_dev is not None else "(default)"
         suffix = "  [DISABLED -- excluded from adjustment]" if not o.enabled else ""
-        w(f"{o.id:<15}{o.from_point:<8}{o.to_point:<8}{o.value:>14.5f}{o.std_dev:>12.4f}{suffix}")
+        w(f"{o.id:<15}{o.from_point:<8}{o.to_point:<8}{o.value:>14.5f}{std_dev_str:>12}{suffix}")
     w("")
 
     n_disabled = sum(1 for o in network.observations if not o.enabled)

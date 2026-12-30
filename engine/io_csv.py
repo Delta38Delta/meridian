@@ -330,7 +330,7 @@ def parse_level_observations_csv(text: str) -> tuple[list[LevelObservation], lis
     observations: list[LevelObservation] = []
     seen_ids: set[str] = set()
     reader = _case_insensitive_reader(text)
-    required = ["id", "from_point", "to_point", "value", "std_dev"]
+    required = ["id", "from_point", "to_point", "value"]
     missing = [f for f in required if f not in (reader.fieldnames or [])]
     if missing:
         raise NetworkValidationError([f"level_observations.csv is missing required column(s): {missing}"])
@@ -356,14 +356,17 @@ def parse_level_observations_csv(text: str) -> tuple[list[LevelObservation], lis
         except ValueError:
             errors.append(f"level_observations.csv line {line_no} ({oid}): value is not a number")
             continue
-        try:
-            std_dev = float(_get(row, "std_dev"))
-        except ValueError:
-            errors.append(f"level_observations.csv line {line_no} ({oid}): std_dev is not a number")
-            continue
-        if std_dev <= 0:
-            errors.append(f"level_observations.csv line {line_no} ({oid}): std_dev must be > 0, got {std_dev}")
-            continue
+        std_dev_raw = _get(row, "std_dev")
+        std_dev: float | None = None
+        if std_dev_raw:
+            try:
+                std_dev = float(std_dev_raw)
+            except ValueError:
+                errors.append(f"level_observations.csv line {line_no} ({oid}): std_dev is not a number")
+                continue
+            if std_dev <= 0:
+                errors.append(f"level_observations.csv line {line_no} ({oid}): std_dev must be > 0, got {std_dev}")
+                continue
 
         enabled_raw = _get(row, "enabled").lower()
         if not enabled_raw or enabled_raw in _TRUE_VALUES:
@@ -440,17 +443,57 @@ def build_network(points: list[Point], observations: list[Observation]) -> Netwo
     return network
 
 
+def _split_observations_by_kind(text: str) -> tuple[str, str]:
+    """Splits a combined observations CSV into (horizontal_csv_text,
+    level_csv_text) by routing obs_type=delta_z rows to the level bucket
+    and everything else to the horizontal bucket -- so one field CSV with
+    distance/azimuth/delta_z rows mixed together (e.g. straight off a data
+    collector, one row per traverse leg carrying both a horizontal shot and
+    a height difference) can be imported through the single "Import a
+    network" panel, instead of having to be split by hand into the
+    horizontal observations.csv and the separate level_observations.csv
+    beforehand. If the file has no obs_type column at all, or no delta_z
+    rows, it is returned unchanged as the horizontal half, so the normal
+    parser's own "missing required column" error still fires for a
+    genuinely malformed file."""
+    reader = _case_insensitive_reader(text)
+    fieldnames = reader.fieldnames or []
+    if "obs_type" not in fieldnames:
+        return text, ""
+
+    horizontal_rows: list[dict] = []
+    level_rows: list[dict] = []
+    for row in reader:
+        if _get(row, "obs_type").lower() == "delta_z":
+            level_rows.append(row)
+        else:
+            horizontal_rows.append(row)
+
+    if not level_rows:
+        return text, ""
+
+    def _to_csv(rows: list[dict]) -> str:
+        buf = io.StringIO()
+        writer = csv.DictWriter(buf, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+        return buf.getvalue()
+
+    return _to_csv(horizontal_rows), _to_csv(level_rows)
+
+
 def merge_import(
     existing_points: list[Point],
     existing_observations: list[Observation],
     points_csv_text: str,
     observations_csv_text: str,
-) -> tuple[list[Point], list[Observation], list[str]]:
+    existing_level_observations: list[LevelObservation] | None = None,
+) -> tuple[list[Point], list[Observation], list[LevelObservation], list[str]]:
     """Parses an optional points.csv and/or observations.csv -- either may be
     blank, but not both -- and merges the result against a project's current
     points/observations (from the editable tables, not necessarily a prior
-    CSV import). Returns only the NEW points/observations to add; the caller
-    already has the rest.
+    CSV import). Returns only the NEW points/observations/level
+    observations to add; the caller already has the rest.
 
     A point id that already exists is skipped (already known) if the file
     agrees with its coordinates, or reported as a conflict if it doesn't --
@@ -461,6 +504,15 @@ def merge_import(
     first. New observations are checked against the full resulting point set
     (existing points plus whatever this call just added), so a dangling
     reference is caught here rather than only at adjustment time.
+
+    observations_csv_text may mix distance/azimuth/angle rows with
+    delta_z rows (obs_type=delta_z) -- see _split_observations_by_kind --
+    in which case the delta_z rows are validated and returned as NEW level
+    observations instead, exactly as if they had been imported separately
+    through the Leveling panel (see merge_level_import). A delta_z row
+    still requires its referenced points to already have elevation_kind
+    set (fixed/free) -- via the Points table or points.csv -- same as the
+    dedicated leveling importer.
     """
     if not points_csv_text.strip() and not observations_csv_text.strip():
         raise NetworkValidationError(["Nothing to import -- provide a points CSV, an observations CSV, or both."])
@@ -468,6 +520,7 @@ def merge_import(
     errors: list[str] = []
     known_points: dict[str, Point] = {p.id: p for p in existing_points}
     known_obs_ids: set[str] = {o.id for o in existing_observations}
+    known_level_obs_ids: set[str] = {o.id for o in (existing_level_observations or [])}
 
     new_points: list[Point] = []
     if points_csv_text.strip():
@@ -486,8 +539,11 @@ def merge_import(
             # else: same id, same coordinates -- already known, not re-added, not a conflict.
 
     new_observations: list[Observation] = []
+    new_level_observations: list[LevelObservation] = []
     if observations_csv_text.strip():
-        parsed_obs, _ = parse_observations_csv(observations_csv_text)
+        horizontal_text, level_text = _split_observations_by_kind(observations_csv_text)
+
+        parsed_obs, _ = parse_observations_csv(horizontal_text) if horizontal_text.strip() else ([], [])
         for o in parsed_obs:
             if o.id in known_obs_ids:
                 errors.append(f"observations.csv: observation id '{o.id}' already exists in the project")
@@ -499,9 +555,27 @@ def merge_import(
             new_observations.append(o)
             known_obs_ids.add(o.id)
 
+        if level_text.strip():
+            parsed_level_obs, _ = parse_level_observations_csv(level_text)
+            for lo in parsed_level_obs:
+                if lo.id in known_obs_ids or lo.id in known_level_obs_ids:
+                    errors.append(f"observations.csv: observation id '{lo.id}' already exists in the project")
+                    continue
+                for pid in (lo.from_point, lo.to_point):
+                    point = known_points.get(pid)
+                    if point is None:
+                        errors.append(f"observations.csv ({lo.id}): references unknown point id '{pid}'")
+                    elif point.elevation_kind is None:
+                        errors.append(
+                            f"observations.csv ({lo.id}): point '{pid}' has no elevation_kind set (fixed/free) "
+                            "-- it is not part of a leveling network (set it in the Points table or points.csv)"
+                        )
+                new_level_observations.append(lo)
+                known_level_obs_ids.add(lo.id)
+
     if errors:
         raise NetworkValidationError(errors)
-    return new_points, new_observations, []
+    return new_points, new_observations, new_level_observations, []
 
 
 def merge_level_import(

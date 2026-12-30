@@ -27,11 +27,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import Optional
 
 import numpy as np
 
 from .diagnostics import ConnectivityReport, RankReport, RedundancyReport, check_rank
 from .model import Point, PointKind
+from .project import ProjectSettings
 from .stats import (
     ChiSquareTestResult,
     StandardizedResidual,
@@ -47,23 +49,27 @@ RANK_REL_TOL_DEFAULT = 1e-8
 @dataclass
 class LevelObservation:
     """value = elevation(to_point) - elevation(from_point), in the
-    project's linear unit; std_dev in the same unit. This is a REDUCED
-    differential-leveling height difference (the result of a backsight/
-    foresight run already reduced to a single number) -- not raw staff
-    readings. Raw-reading import is a separate, not-yet-built concern
-    (see the project_pnezd_future_import memory)."""
+    project's linear unit; std_dev in the same unit, or None to fall back
+    to the project's default leveling error model (see ProjectSettings.
+    default_level_std_dev and LevelAdjustmentEngine._effective_std_dev).
+    This is a REDUCED differential-leveling height difference (the result
+    of a backsight/foresight run already reduced to a single number) --
+    not raw staff readings. Raw-reading import is a separate, not-yet-built
+    concern (see the project_pnezd_future_import memory)."""
 
     id: str
     from_point: str
     to_point: str
     value: float
-    std_dev: float
+    std_dev: Optional[float] = None  # None means "use the project's default leveling error
+                                      # model" (see LevelAdjustmentEngine._effective_std_dev)
+                                      # -- resolved at adjustment time, not here.
     note: str = ""
     enabled: bool = True  # False excludes this observation from the adjustment
                           # without deleting it, exactly like Observation.enabled.
 
     def __post_init__(self) -> None:
-        if self.std_dev <= 0:
+        if self.std_dev is not None and self.std_dev <= 0:
             raise ValueError(
                 f"Level observation {self.id}: std_dev must be > 0 (got {self.std_dev}); "
                 "a non-positive standard deviation is not a valid weight."
@@ -149,6 +155,7 @@ class LevelAdjustmentStatus(str, Enum):
     DISCONNECTED_NETWORK = "disconnected_network"
     RANK_DEFICIENT = "rank_deficient"
     NO_FREE_POINTS = "no_free_points"
+    MISSING_STD_DEV = "missing_std_dev"
 
 
 @dataclass
@@ -189,14 +196,29 @@ class LevelAdjustmentEngine:
     def __init__(
         self,
         network: LevelNetwork,
-        confidence_level: float = 0.95,
+        project_settings: ProjectSettings | None = None,
         rank_rel_tol: float = RANK_REL_TOL_DEFAULT,
         standardized_residual_flag_threshold: float = 3.0,
     ) -> None:
         self.network = network
-        self.confidence_level = confidence_level
+        self.project_settings = project_settings or ProjectSettings()
         self.rank_rel_tol = rank_rel_tol
         self.flag_threshold = standardized_residual_flag_threshold
+
+    def _effective_std_dev(self, obs: LevelObservation) -> float:
+        """obs.std_dev if given, else the project's default leveling a
+        priori error (see engine/project.py). Raises ValueError (caught by
+        `run()` into a clean MISSING_STD_DEV result, never a crash) if
+        std_dev is blank and no default is configured."""
+        if obs.std_dev is not None:
+            return obs.std_dev
+        sd = self.project_settings.default_level_std_dev
+        if sd is None:
+            raise ValueError(
+                f"Level observation {obs.id}: no std_dev given, and the project has no default "
+                "leveling error model configured (set one on the project start page)"
+            )
+        return sd
 
     def run(self) -> LevelAdjustmentResult:
         unknown_ids = self.network.unknown_point_ids()
@@ -206,6 +228,22 @@ class LevelAdjustmentEngine:
 
         active_obs = [o for o in self.network.observations if o.enabled]
         active_network = LevelNetwork(points=self.network.points, observations=active_obs)
+
+        std_dev_errors: list[str] = []
+        for obs in active_obs:
+            try:
+                self._effective_std_dev(obs)
+            except ValueError as exc:
+                std_dev_errors.append(str(exc))
+        if std_dev_errors:
+            return LevelAdjustmentResult(
+                status=LevelAdjustmentStatus.MISSING_STD_DEV,
+                message=(
+                    "Cannot run adjustment -- missing standard deviation with no usable project "
+                    "default:\n- " + "\n- ".join(std_dev_errors)
+                ),
+                is_valid=False,
+            )
 
         if not unknown_ids:
             return LevelAdjustmentResult(
@@ -266,7 +304,7 @@ class LevelAdjustmentEngine:
                 jacobian[row, idx_from] -= 1.0
             if idx_to is not None:
                 jacobian[row, idx_to] += 1.0
-            weights[row] = 1.0 / (obs.std_dev ** 2)
+            weights[row] = 1.0 / (self._effective_std_dev(obs) ** 2)
 
         # Pseudo-observations for constrained-fixed benchmarks: "this point's
         # elevation equals its given value", weighted by 1/elevation_std_dev^2
@@ -312,7 +350,7 @@ class LevelAdjustmentEngine:
 
         dof = redundancy.degrees_of_freedom
         var_factor = variance_factor(wss, dof)
-        chi2 = global_chi_square_test(wss, dof)
+        chi2 = global_chi_square_test(wss, dof, alpha=1.0 - self.project_settings.chi_square_significance)
 
         residuals_unweighted = misclosure - jacobian @ x
 

@@ -41,6 +41,20 @@ class ObservationIn(BaseModel):
     enabled: bool = True
 
 
+class LevelObservationIn(BaseModel):
+    """See engine/leveling.py LevelObservation -- value = elevation(to_point)
+    - elevation(from_point), a REDUCED height difference, not raw staff
+    readings. std_dev blank = use the project's default_level_std_dev;
+    see ProjectSettingsIn."""
+    id: str
+    from_point: str
+    to_point: str
+    value: float
+    std_dev: Optional[float] = None
+    note: str = ""
+    enabled: bool = True
+
+
 class AdjustOptions(BaseModel):
     coord_tol: float = 1e-5
     max_iterations: int = Field(default=30, ge=1, le=200)
@@ -61,6 +75,9 @@ class ProjectSettingsIn(BaseModel):
     default_distance_std_dev_ppm: Optional[float] = Field(default=None, ge=0.0)
     default_angle_std_dev_arcsec: Optional[float] = Field(default=None, ge=0.0)
     default_azimuth_std_dev_arcsec: Optional[float] = Field(default=None, ge=0.0)
+    default_level_std_dev: Optional[float] = Field(default=None, ge=0.0)
+    instrument_direction_std_dev_arcsec: Optional[float] = Field(default=None, ge=0.0)
+    instrument_centering_std_dev: Optional[float] = Field(default=None, ge=0.0)
 
 
 class NetworkIn(BaseModel):
@@ -78,9 +95,13 @@ class CsvImportRequest(BaseModel):
     """Either points_csv or observations_csv may be blank (but not both) --
     see engine/io_csv.py merge_import(). existing_points/existing_observations
     is the project's current state, used to merge in the new CSV content
-    rather than replace it."""
+    rather than replace it. existing_level_observations is only used to
+    catch a duplicate id when observations_csv mixes in delta_z rows (see
+    merge_import's obs_type=delta_z splitting) -- a plain horizontal-only
+    import can leave it blank."""
     existing_points: list[PointIn] = []
     existing_observations: list[ObservationIn] = []
+    existing_level_observations: list[LevelObservationIn] = []
     points_csv: str = ""
     observations_csv: str = ""
 
@@ -92,19 +113,6 @@ class TraverseRequest(BaseModel):
     known vs. need a new free point created for them."""
     existing_points: list[PointIn] = []
     traverse_csv: str
-
-
-class LevelObservationIn(BaseModel):
-    """See engine/leveling.py LevelObservation -- value = elevation(to_point)
-    - elevation(from_point), a REDUCED height difference, not raw staff
-    readings."""
-    id: str
-    from_point: str
-    to_point: str
-    value: float
-    std_dev: float
-    note: str = ""
-    enabled: bool = True
 
 
 class LevelNetworkIn(BaseModel):

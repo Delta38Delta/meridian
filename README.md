@@ -244,6 +244,17 @@ has been performed; none is claimed.
   an explicit std_dev on a row always wins. Leaving a row blank with no
   matching project default configured is reported as a clean
   `missing_std_dev` result, never a crash or a silent guess.
+* **Instrument profile**, an optional, more realistic alternative to the
+  flat angle/azimuth defaults above, modeled on how Star\*Net derives a
+  priori precision from a total station's own spec sheet: a single-face
+  "Direction std dev" (arcsec) that derives azimuth (= itself) and angle
+  (= itself × √2, since an angle right is the difference of two
+  directions), plus a "Centering/setup error" (linear unit) that adds a
+  further, distance-scaled error budget to distance/angle/azimuth
+  defaults — a short sight is hurt more by the same centering
+  uncertainty than a long one. Still only an a priori random-error
+  std_dev, like the flat defaults it extends — see "Known limitations"
+  below for what this is *not*.
 * **Project settings start page**: a first screen (shown before the
   points/observations/adjustment page, "Project settings" in the
   top bar re-opens it any time) for project name, linear unit
@@ -310,8 +321,16 @@ has been performed; none is claimed.
   solve is exactly linear (no iteration needed), reuses the same
   statistics as the 2D engine (variance factor, chi-square test,
   standardized residuals), and gets its own panel, CSV import
-  (`level_observations.csv`: `id,from_point,to_point,value,std_dev,note,enabled`),
-  and results/report. See `docs/ENGINE.md` §10.
+  (`level_observations.csv`: `id,from_point,to_point,value,std_dev,note,enabled`
+  — `std_dev` is optional, falling back to the project's own default
+  leveling error model, same rule as the 2D engine's own default std_dev
+  fallback), and results/report. A height-difference row doesn't have to
+  come in through its own file either: the general "Import a network"
+  panel's observations.csv also accepts `obs_type=delta_z` rows mixed in
+  alongside distance/azimuth/angle, and routes them into the leveling
+  network automatically — so one combined field export (one row per
+  traverse leg, carrying both a horizontal shot and a height difference)
+  imports in a single step. See `docs/ENGINE.md` §10.
 
 ## Known limitations (see `docs/ENGINE.md` §9 for the full, precise list)
 

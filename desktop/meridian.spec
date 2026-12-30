@@ -74,6 +74,10 @@ coll = COLLECT(
     name="Meridian",
 )
 
+# Bump this version (both occurrences below) together with
+# frontend/app.js's MERIDIAN_VERSION constant and frontend/index.html's
+# <title> -- there's no templating/build step tying these together, so
+# they only stay in sync if every release bumps all three by hand.
 app = BUNDLE(
     coll,
     name="Meridian.app",

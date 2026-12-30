@@ -109,6 +109,7 @@ tbody tr:hover { background: #fafcfc; }
 td input, td select { width: 100%; min-width: 70px; border: 1px solid transparent; padding: 3px 4px; border-radius: 4px; font-size: 0.85rem; }
 td input:focus, td select:focus { border-color: var(--teal); outline: none; background: #fff; }
 .row-delete { color: var(--danger); background: none; border: none; cursor: pointer; font-size: 0.9rem; }
+td input.field-error { border-color: var(--danger); background: var(--flag-bg); }
 
 .errors { color: var(--danger); font-size: 0.85rem; margin-top: 8px; white-space: pre-wrap; }
 

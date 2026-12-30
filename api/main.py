@@ -163,6 +163,9 @@ def _project_settings_from_schema(
         default_distance_std_dev_ppm=project_in.default_distance_std_dev_ppm,
         default_angle_std_dev_arcsec=project_in.default_angle_std_dev_arcsec,
         default_azimuth_std_dev_arcsec=project_in.default_azimuth_std_dev_arcsec,
+        default_level_std_dev=project_in.default_level_std_dev,
+        instrument_direction_std_dev_arcsec=project_in.instrument_direction_std_dev_arcsec,
+        instrument_centering_std_dev=project_in.instrument_centering_std_dev,
     )
 
 
@@ -178,12 +181,16 @@ def import_csv(req: CsvImportRequest) -> dict:
     (but not both), so a points-only file (e.g. a real-world PNEZD export
     with no field measurements in it) can be imported on its own; the
     observations to adjust it against can be added separately, by hand or
-    via a later import. See engine/io_csv.py merge_import()."""
+    via a later import. observations.csv may also mix in delta_z rows,
+    which come back as new_level_observations instead -- see
+    engine/io_csv.py merge_import()."""
     try:
         existing_points = _points_from_schema(req.existing_points)
         existing_observations = _observations_from_schema(req.existing_observations)
-        new_points, new_observations, _ = merge_import(
+        existing_level_observations = _level_observations_from_schema(req.existing_level_observations)
+        new_points, new_observations, new_level_observations, _ = merge_import(
             existing_points, existing_observations, req.points_csv, req.observations_csv,
+            existing_level_observations,
         )
     except NetworkValidationError as exc:
         raise HTTPException(status_code=422, detail={"errors": exc.errors}) from exc
@@ -191,6 +198,7 @@ def import_csv(req: CsvImportRequest) -> dict:
     return {
         "new_points": [to_jsonable(p) for p in new_points],
         "new_observations": [to_jsonable(o) for o in new_observations],
+        "new_level_observations": [to_jsonable(o) for o in new_level_observations],
     }
 
 
@@ -281,7 +289,8 @@ def level_adjust(req: LevelAdjustRequest) -> dict:
     except NetworkValidationError as exc:
         raise HTTPException(status_code=422, detail={"errors": exc.errors}) from exc
 
-    engine = LevelAdjustmentEngine(network)
+    project_settings = _project_settings_from_schema(req.project)
+    engine = LevelAdjustmentEngine(network, project_settings=project_settings)
     result = engine.run()
     report_text = generate_level_report(network, result, project_name=req.project.name)
     return {"result": to_jsonable(result), "report": report_text}

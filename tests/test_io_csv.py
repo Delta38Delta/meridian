@@ -12,6 +12,7 @@ from engine.io_csv import (
     parse_observations_csv,
     parse_points_csv,
 )
+from engine.leveling import LevelObservation
 from engine.model import Observation, ObservationType, Point, PointKind
 
 POINTS_CSV = """id,easting,northing,kind,description
@@ -178,9 +179,10 @@ def test_merge_import_points_only_is_accepted_with_no_observations_csv():
     # A real-world PNEZD coordinate export has no field measurements in it --
     # importing it alone (blank observations_csv) must work, not be forced
     # to pair with an observations file.
-    new_points, new_observations, _ = merge_import([], [], POINTS_CSV, "")
+    new_points, new_observations, new_level_observations, _ = merge_import([], [], POINTS_CSV, "")
     assert {p.id for p in new_points} == {"A", "B", "P"}
     assert new_observations == []
+    assert new_level_observations == []
 
 
 def test_merge_import_rejects_both_inputs_blank():
@@ -190,7 +192,7 @@ def test_merge_import_rejects_both_inputs_blank():
 
 def test_merge_import_skips_a_point_id_that_already_agrees():
     existing = [Point(id="A", easting=0.0, northing=0.0, kind=PointKind.FIXED)]
-    new_points, _, _ = merge_import(existing, [], POINTS_CSV, "")
+    new_points, _, _, _ = merge_import(existing, [], POINTS_CSV, "")
     # A is already known (same coordinates) -- not re-added, only B and P are new.
     assert {p.id for p in new_points} == {"B", "P"}
 
@@ -206,7 +208,7 @@ def test_merge_import_observations_only_against_existing_points():
         Point(id="A", easting=0.0, northing=0.0, kind=PointKind.FIXED),
         Point(id="P", easting=40.0, northing=30.0, kind=PointKind.FREE),
     ]
-    _, new_observations, _ = merge_import(existing, [], "", OBS_CSV)
+    _, new_observations, _, _ = merge_import(existing, [], "", OBS_CSV)
     assert {o.id for o in new_observations} == {"d1", "a1"}
 
 
@@ -335,3 +337,77 @@ def test_merge_level_import_rejects_point_without_elevation_kind():
 def test_merge_level_import_rejects_blank_csv():
     with pytest.raises(NetworkValidationError, match="Nothing to import"):
         merge_level_import([], [], "")
+
+
+def test_level_observations_csv_std_dev_is_optional():
+    # No std_dev column at all (common off a data collector that just
+    # exports distance/azimuth/delta_z with no per-shot precision) --
+    # must parse, falling back to the project default at adjustment time,
+    # not fail with "missing required column".
+    obs, _ = parse_level_observations_csv("id,from_point,to_point,value\nd1,A,P,2.0\n")
+    assert obs[0].std_dev is None
+
+
+def test_level_observations_csv_blank_std_dev_value_parses_to_none():
+    obs, _ = parse_level_observations_csv("id,from_point,to_point,value,std_dev\nd1,A,P,2.0,\n")
+    assert obs[0].std_dev is None
+
+
+# ---------------------------------------------------------------------------
+# merge_import splitting a combined observations.csv (distance/azimuth/angle
+# mixed with delta_z rows) into the horizontal vs. leveling adjustments.
+# ---------------------------------------------------------------------------
+
+MIXED_OBS_CSV = (
+    "id,obs_type,from_point,to_point,value\n"
+    "d1,distance,A,P,50.0\n"
+    "a1,azimuth,A,P,36.87\n"
+    "z1,delta_z,A,P,2.0\n"
+)
+
+
+def test_merge_import_splits_delta_z_rows_into_level_observations():
+    points = [
+        Point("A", 0, 0, kind=PointKind.FIXED, elevation=0.0, elevation_kind=PointKind.FIXED),
+        Point("P", 40, 30, kind=PointKind.FREE, elevation_kind=PointKind.FREE),
+    ]
+    new_points, new_observations, new_level_observations, _ = merge_import(points, [], "", MIXED_OBS_CSV)
+    assert new_points == []
+    assert {o.id for o in new_observations} == {"d1", "a1"}
+    assert {o.id for o in new_level_observations} == {"z1"}
+    assert new_level_observations[0].from_point == "A"
+    assert new_level_observations[0].to_point == "P"
+    assert new_level_observations[0].value == pytest.approx(2.0)
+    # No std_dev column in MIXED_OBS_CSV -- optional fallback, not an error.
+    assert new_level_observations[0].std_dev is None
+
+
+def test_merge_import_delta_z_requires_elevation_kind_on_referenced_points():
+    points = [
+        Point("A", 0, 0, kind=PointKind.FIXED),  # no elevation_kind set
+        Point("P", 40, 30, kind=PointKind.FREE),
+    ]
+    with pytest.raises(NetworkValidationError, match="not part of a leveling network"):
+        merge_import(points, [], "", MIXED_OBS_CSV)
+
+
+def test_merge_import_delta_z_rejects_duplicate_id_against_existing_level_observations():
+    points = [
+        Point("A", 0, 0, kind=PointKind.FIXED, elevation=0.0, elevation_kind=PointKind.FIXED),
+        Point("P", 40, 30, kind=PointKind.FREE, elevation_kind=PointKind.FREE),
+    ]
+    existing_level_obs = [LevelObservation(id="z1", from_point="A", to_point="P", value=1.0, std_dev=0.01)]
+    with pytest.raises(NetworkValidationError, match="already exists in the project"):
+        merge_import(points, [], "", MIXED_OBS_CSV, existing_level_obs)
+
+
+def test_merge_import_without_delta_z_rows_is_unaffected():
+    # A plain horizontal-only observations.csv (no obs_type column value of
+    # delta_z anywhere) must behave exactly as before -- empty level bucket.
+    existing = [
+        Point(id="A", easting=0.0, northing=0.0, kind=PointKind.FIXED),
+        Point(id="P", easting=40.0, northing=30.0, kind=PointKind.FREE),
+    ]
+    _, new_observations, new_level_observations, _ = merge_import(existing, [], "", OBS_CSV)
+    assert {o.id for o in new_observations} == {"d1", "a1"}
+    assert new_level_observations == []

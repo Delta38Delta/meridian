@@ -54,6 +54,19 @@ def test_parse_angle_value_ddd_mm_ss_zero_padded_degrees():
     assert parse_angle_value("9-15-30") == pytest.approx(expected)
 
 
+def test_parse_angle_value_accepts_dash_lookalikes():
+    # A word processor/PDF's "smart" typography, or macOS's own text
+    # substitution inside a WKWebView-based text field (the packaged desktop
+    # app's own UI toolkit), can silently turn a typed "-" into one of these
+    # -- all must parse exactly like a plain ASCII hyphen.
+    expected = 234 + 11 / 60 + 34 / 3600
+    assert parse_angle_value("234\u201111\u201134") == pytest.approx(expected)  # en dash
+    assert parse_angle_value("234\u201411\u201434") == pytest.approx(expected)  # em dash
+    assert parse_angle_value("234\u221211\u221234") == pytest.approx(expected)  # minus sign
+    # A leading lookalike dash is still recognized as the negative sign.
+    assert parse_angle_value("\u201145\u201130\u201100") == pytest.approx(-(45 + 30 / 60))
+
+
 def test_expand_traverse_loop_creates_free_points_and_chain_observations():
     new_points, new_obs, errors = expand_traverse(LOOP_EXISTING, LOOP_CSV)
     assert errors == []

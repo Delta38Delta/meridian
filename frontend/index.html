@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Meridian &mdash; Survey Network Adjustment</title>
+  <title>Meridian v1.3.1 &mdash; Survey Network Adjustment</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -24,7 +24,7 @@
       </div>
     </div>
     <div class="topbar-note">
-      2D horizontal adjustment, separate 1D leveling &middot; v1
+      2D horizontal adjustment, separate 1D leveling &middot; <span id="appVersion">v1.3.1</span>
       <button id="editProjectBtn" class="btn btn-small" hidden>Project settings</button>
     </div>
   </header>
@@ -79,6 +79,28 @@
       </label>
     </div>
 
+    <h3>Instrument profile
+      <span class="muted">(optional &mdash; derives Angle/Azimuth defaults below from your total station's own spec sheet, the way Star*Net does; leave blank to just use the flat Angle/Azimuth fields below instead)</span>
+    </h3>
+    <div class="options-row">
+      <label>Direction std dev, single-face (arcsec)
+        <input type="number" id="projDirectionArcsec" step="0.1" min="0" placeholder="e.g. 1.4" />
+      </label>
+      <label>Centering/setup error (linear unit)
+        <input type="number" id="projCenteringStdDev" step="0.0001" min="0" placeholder="e.g. 0.001" />
+      </label>
+    </div>
+    <p class="hint">
+      <strong>Direction std dev</strong>: your instrument's single-face direction precision (an ISO 17123-3 spec
+      sheet value is usually for a dual-face direction &mdash; divide by &radic;2 first). When set, it derives
+      <strong>Azimuth</strong> (= this value) and <strong>Angle</strong> (= this value &times; &radic;2, since an
+      angle right is the difference of two directions) below, instead of using the flat Angle/Azimuth fields.
+      <strong>Centering/setup error</strong>: how confident you are the instrument and target sit exactly over
+      their points. When set, it adds a distance-scaled error budget to Distance, Angle, and Azimuth defaults
+      below (a short sight is hurt more by the same centering error than a long one) &mdash; independent of
+      whether Direction std dev above is set.
+    </p>
+
     <h3>Default instrument a priori error model
       <span class="muted">(optional &mdash; used only as a fallback when an observation row leaves std_dev blank; an explicit std_dev on a row always wins)</span>
     </h3>
@@ -89,11 +111,14 @@
       <label>Distance PPM
         <input type="number" id="projDistPpm" step="0.1" min="0" placeholder="e.g. 5" />
       </label>
-      <label>Angle (arcsec)
+      <label>Angle (arcsec) <span class="muted">(used only if Direction std dev above is blank)</span>
         <input type="number" id="projAngleArcsec" step="0.1" min="0" placeholder="e.g. 3" />
       </label>
-      <label>Azimuth (arcsec)
+      <label>Azimuth (arcsec) <span class="muted">(used only if Direction std dev above is blank)</span>
         <input type="number" id="projAzimuthArcsec" step="0.1" min="0" placeholder="e.g. 3" />
+      </label>
+      <label>Leveling (linear unit)
+        <input type="number" id="projLevelStdDev" step="0.001" min="0" placeholder="e.g. 0.005" />
       </label>
     </div>
 
@@ -128,7 +153,12 @@
         Observations CSV columns: <code>id,obs_type,from_point,to_point,at_point,value,std_dev,std_dev_unit,note,enabled</code>
         (obs_type = distance/azimuth/angle; distances are horizontal grid distances in your project's linear unit &mdash;
         this tool does not reduce slope or ground distances for you; <code>enabled</code> is optional, defaults to true
-        &mdash; set to false to temporarily exclude a row from the adjustment without deleting it).
+        &mdash; set to false to temporarily exclude a row from the adjustment without deleting it). A row may also use
+        <code>obs_type=delta_z</code> (value = elevation(To) &minus; elevation(From)) &mdash; these rows are routed
+        automatically into the Leveling network below instead, so one combined field file with both horizontal shots
+        and height differences on the same legs can be imported here in one go, without splitting it into two files
+        by hand first; each referenced point still needs <code>elevation_kind</code> set (fixed/free), via the Points
+        table or points.csv, same as the dedicated Leveling CSV import below.
       </p>
       <div class="file-row">
         <label class="file-label">Points CSV
@@ -191,32 +221,83 @@
 
       <h2>Observations</h2>
       <p class="hint">
-        Hover any column heading for what it means. Example: a distance of
-        120.000 m measured from point A to point B, good to &plusmn;0.01 m,
-        would be entered as Type=<code>distance</code>, From=<code>A</code>,
-        To=<code>B</code>, At=<em>(blank)</em>, Measured value=<code>120.000</code>,
-        Std dev=<code>0.01</code>.
+        Each observation type has its own table below, one row per shot --
+        the same layout Star*Net itself reports in (At/From/To/Angle/StdErr,
+        From/To/Distance/StdErr). The Angle/Azimuth value accepts
+        DDD-MM-SS (e.g. <code>163-59-30</code>) or a plain decimal degree.
+      </p>
+
+      <h3>Angle observations</h3>
+      <p class="hint">
+        <strong>At</strong> = the station the instrument was set up on (where
+        the angle was turned). <strong>From</strong> = the backsight -- the
+        point sighted first. <strong>To</strong> = the foresight -- the point
+        sighted after turning the angle. Same order and words Star*Net uses
+        for its own At-From-To angle convention.
       </p>
       <div class="table-wrap">
-        <table id="obsTable">
+        <table id="angleObsTable">
           <thead>
             <tr>
-              <th title="A short name you pick for this row (e.g. d1, AB) -- just a label, it has no effect on the adjustment">ID</th>
-              <th title="What kind of measurement this is: distance (length between two points, Star*Net code D), azimuth (compass direction from North, clockwise -- Star*Net's closest equivalent is its B/bearing command, but Star*Net states that in quadrant form like N45-30-00E, not 0-360 azimuth), or angle (angle right turned at a station from a backsight to a foresight, Star*Net code A)">Type</th>
-              <th title="The station the measurement was taken FROM. For an angle, this is where the instrument was set up (same point Star*Net's A code calls the AT station)">From</th>
-              <th title="The point measured TO. For an angle, this is the backsight -- the point sighted first, before turning to the foresight (same point Star*Net's A code calls FROM)">To</th>
-              <th title="Angle observations only: the foresight -- the point sighted after turning the angle from the backsight (To). Leave blank for distance/azimuth (same point Star*Net's A code calls TO)">At (foresight)</th>
-              <th title="The number you actually measured in the field, before any adjustment -- decimal degrees for azimuth/angle, your project's linear unit for distance">Measured value</th>
-              <th title="How precise you trust this measurement to be (one standard deviation, same unit as the Unit column) -- a tighter number gives it more influence in the adjustment. Leave blank to use the project's default error model instead">Std dev</th>
-              <th title="Unit for Std dev: arcseconds or decimal degrees for angle/azimuth; always your project's linear unit for distance (disabled for distance rows, since it has only one sensible unit)">Unit</th>
-              <th title="Optional note for your own reference -- never read by the adjustment">Note</th>
-              <th title="Untick to exclude this observation from the adjustment without deleting it">Use</th><th></th>
+              <th title="Untick to exclude this observation from the adjustment without deleting it">Use</th>
+              <th title="A short name you pick for this row (e.g. a1) -- just a label, it has no effect on the adjustment">ID</th>
+              <th title="The station the instrument was set up on -- where the angle was turned">At</th>
+              <th title="The backsight -- the point sighted first, before turning the angle">From</th>
+              <th title="The foresight -- the point sighted after turning the angle from the backsight">To</th>
+              <th title="The angle actually measured in the field, before any adjustment -- accepts DDD-MM-SS (163-59-30) or a plain decimal degree">Angle</th>
+              <th title="How precise you trust this angle to be (one standard deviation, in the Unit column) -- leave blank to use the project's default error model instead">Std dev</th>
+              <th title="Unit for Std dev: arcseconds or decimal degrees">Unit</th>
+              <th title="Optional note for your own reference -- never read by the adjustment">Note</th><th></th>
             </tr>
           </thead>
           <tbody></tbody>
         </table>
       </div>
-      <button id="addObsBtn" class="btn btn-small">+ Add observation</button>
+      <button id="addAngleObsBtn" class="btn btn-small">+ Add angle observation</button>
+
+      <h3>Distance observations</h3>
+      <div class="table-wrap">
+        <table id="distanceObsTable">
+          <thead>
+            <tr>
+              <th title="Untick to exclude this observation from the adjustment without deleting it">Use</th>
+              <th title="A short name you pick for this row (e.g. d1) -- just a label, it has no effect on the adjustment">ID</th>
+              <th title="The station the measurement was taken from">From</th>
+              <th title="The point measured to">To</th>
+              <th title="The distance actually measured in the field, before any adjustment, in your project's linear unit">Distance</th>
+              <th title="How precise you trust this distance to be (one standard deviation, in your project's linear unit) -- leave blank to use the project's default error model instead">Std dev</th>
+              <th title="Optional note for your own reference -- never read by the adjustment">Note</th><th></th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <button id="addDistanceObsBtn" class="btn btn-small">+ Add distance observation</button>
+
+      <h3>Azimuth observations</h3>
+      <p class="hint">
+        A compass direction from North, clockwise, 0&ndash;360&deg; -- not the
+        same as a Star*Net quadrant bearing (e.g. N45-30-00E). Accepts
+        DDD-MM-SS or a plain decimal degree.
+      </p>
+      <div class="table-wrap">
+        <table id="azimuthObsTable">
+          <thead>
+            <tr>
+              <th title="Untick to exclude this observation from the adjustment without deleting it">Use</th>
+              <th title="A short name you pick for this row (e.g. az1) -- just a label, it has no effect on the adjustment">ID</th>
+              <th title="The station the measurement was taken from">From</th>
+              <th title="The point measured to">To</th>
+              <th title="The azimuth actually measured in the field, before any adjustment -- accepts DDD-MM-SS (036-52-12) or a plain decimal degree">Azimuth</th>
+              <th title="How precise you trust this azimuth to be (one standard deviation, in the Unit column) -- leave blank to use the project's default error model instead">Std dev</th>
+              <th title="Unit for Std dev: arcseconds or decimal degrees">Unit</th>
+              <th title="Optional note for your own reference -- never read by the adjustment">Note</th><th></th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <button id="addAzimuthObsBtn" class="btn btn-small">+ Add azimuth observation</button>
     </section>
 
     <section class="panel" id="runPanel">
@@ -267,7 +348,11 @@
         above &mdash; add that there first. Height-difference observations go in the table below: one row per
         leveling run, <code>value</code> = elevation(To) &minus; elevation(From), a REDUCED value (already worked
         up from backsight/foresight field readings), in your project's linear unit, with <code>std_dev</code> in
-        the same unit. level_observations.csv columns: <code>id,from_point,to_point,value,std_dev,note,enabled</code>.
+        the same unit &mdash; optional; leave it blank to use the project's default leveling error model instead (set
+        on the project start page). level_observations.csv columns: <code>id,from_point,to_point,value,std_dev,note,enabled</code>
+        (<code>std_dev</code> may be a blank column or omitted entirely). This same shape of row (with an added
+        <code>obs_type=delta_z</code> column) can also be mixed into the general Observations CSV above and imported
+        in one combined file &mdash; see the Import panel's hint.
       </p>
       <div class="file-row">
         <label class="file-label">Level Observations CSV
@@ -281,7 +366,8 @@
         <table id="levelObsTable">
           <thead>
             <tr>
-              <th>ID</th><th>From</th><th>To</th><th>Value (&Delta;Elev)</th><th>Std dev</th><th>Note</th>
+              <th>ID</th><th>From</th><th>To</th><th>Value (&Delta;Elev)</th>
+              <th title="How precise you trust this height difference to be, in your project's linear unit -- leave blank to use the project's default leveling error model instead">Std dev</th><th>Note</th>
               <th title="Untick to exclude this observation from the adjustment without deleting it">Use</th><th></th>
             </tr>
           </thead>

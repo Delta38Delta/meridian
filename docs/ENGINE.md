@@ -146,14 +146,25 @@ converted to radians for azimuth/angle observations. `std_dev` here is
 the observation's own value if set, or else `AdjustmentEngine`'s
 *effective* std_dev (`_effective_std_dev()`): the matching per-project
 default from `ProjectSettings` (distance = `constant + ppm * 1e-6 *
-value`; angle/azimuth = a flat arcsec figure), resolved fresh for every
-observation on every call — an explicit `std_dev` on the observation
-itself always takes precedence and is never overridden. If an
-observation's `std_dev` is blank and no matching project default is
-configured (or a resolved distance default would be non-positive),
-`run()` reports a clean `AdjustmentStatus.MISSING_STD_DEV` result
-listing every offending observation id, before any other diagnostic or
-solve attempt — see §6, step 0. **Observations are
+value`; angle/azimuth = a flat arcsec figure, OR — if
+`ProjectSettings.instrument_direction_std_dev_arcsec` is set — derived
+from it instead: azimuth = that value directly, angle = that value
+`* sqrt(2)`, since an angle right is the difference of two independent
+directions), resolved fresh for every observation on every call — an
+explicit `std_dev` on the observation itself always takes precedence
+and is never overridden. If `ProjectSettings.instrument_centering_std_dev`
+is also set, it adds a further RSS'd error-budget term to distance
+(flat, both ends assumed independent and equal) and to angle/azimuth
+(`centering / sighted_distance`, converted to arcsec, per direction
+sighted — a short sight is hurt more than a long one by the same
+centering uncertainty), using each point's distance at the time of the
+call. See `engine/project.py`'s module docstring for the full
+derivation and its deliberate simplifications. If an observation's
+`std_dev` is blank and no matching project default is configured (or a
+resolved distance default would be non-positive), `run()` reports a
+clean `AdjustmentStatus.MISSING_STD_DEV` result listing every
+offending observation id, before any other diagnostic or solve attempt
+— see §6, step 0. **Observations are
 assumed statistically independent — the weight matrix is diagonal.**
 There is no modeling of correlation between observations (e.g. between
 two angles read from the same instrument setup) in v1. If your
@@ -395,6 +406,26 @@ the statistics formulas in §7 (`stats.py`), applied to its own
   how a 2D `DISTANCE` observation is already a reduced horizontal
   distance (§1), not a raw slope distance. This engine does not reduce
   raw instrument readings for you.
+* **`std_dev` is optional**, exactly like `Observation.std_dev` (§2): a
+  blank value falls back to `ProjectSettings.default_level_std_dev` --
+  one flat value in the project's linear unit, resolved by
+  `LevelAdjustmentEngine._effective_std_dev`, same fallback mechanism as
+  §4's horizontal default error model, just a single number instead of a
+  per-type model (a height-difference observation's precision doesn't
+  scale with distance the way EDM precision does). Blank with no
+  project default configured is reported as `MISSING_STD_DEV`, never
+  guessed.
+* **Import**: a `delta_z`-typed row in the general observations CSV
+  (`engine/io_csv.py` `_split_observations_by_kind`, called from
+  `merge_import`) is routed into the leveling network automatically
+  instead of being rejected -- so a combined field export with
+  distance/azimuth/angle and delta_z rows on the same legs imports
+  through the one "Import a network" panel in a single step, rather
+  than having to be split by hand into the horizontal observations.csv
+  and the separate `level_observations.csv` first. A routed row is
+  validated against the same rules as the dedicated leveling importer
+  (`merge_level_import`): both referenced points must already have
+  `elevation_kind` set.
 * **Exactly linear -- no iteration.** Unlike §5's nonlinear horizontal
   solve (which needs approximate starting coordinates and Gauss-Newton
   iteration because distance/angle equations are nonlinear in E/N), a
