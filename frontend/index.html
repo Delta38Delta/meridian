@@ -190,12 +190,27 @@
       <button id="addPointBtn" class="btn btn-small">+ Add point</button>
 
       <h2>Observations</h2>
+      <p class="hint">
+        Hover any column heading for what it means. Example: a distance of
+        120.000 m measured from point A to point B, good to &plusmn;0.01 m,
+        would be entered as Type=<code>distance</code>, From=<code>A</code>,
+        To=<code>B</code>, At=<em>(blank)</em>, Measured value=<code>120.000</code>,
+        Std dev=<code>0.01</code>.
+      </p>
       <div class="table-wrap">
         <table id="obsTable">
           <thead>
             <tr>
-              <th>ID</th><th>Type</th><th>From</th><th>To</th><th>At (foresight)</th>
-              <th>Value</th><th>Std dev</th><th>Unit</th><th>Note</th><th title="Untick to exclude this observation from the adjustment without deleting it">Use</th><th></th>
+              <th title="A short name you pick for this row (e.g. d1, AB) -- just a label, it has no effect on the adjustment">ID</th>
+              <th title="What kind of measurement this is: distance (length between two points, Star*Net code D), azimuth (compass direction from North, clockwise -- Star*Net's closest equivalent is its B/bearing command, but Star*Net states that in quadrant form like N45-30-00E, not 0-360 azimuth), or angle (angle right turned at a station from a backsight to a foresight, Star*Net code A)">Type</th>
+              <th title="The station the measurement was taken FROM. For an angle, this is where the instrument was set up (same point Star*Net's A code calls the AT station)">From</th>
+              <th title="The point measured TO. For an angle, this is the backsight -- the point sighted first, before turning to the foresight (same point Star*Net's A code calls FROM)">To</th>
+              <th title="Angle observations only: the foresight -- the point sighted after turning the angle from the backsight (To). Leave blank for distance/azimuth (same point Star*Net's A code calls TO)">At (foresight)</th>
+              <th title="The number you actually measured in the field, before any adjustment -- decimal degrees for azimuth/angle, your project's linear unit for distance">Measured value</th>
+              <th title="How precise you trust this measurement to be (one standard deviation, same unit as the Unit column) -- a tighter number gives it more influence in the adjustment. Leave blank to use the project's default error model instead">Std dev</th>
+              <th title="Unit for Std dev: arcseconds or decimal degrees for angle/azimuth; always your project's linear unit for distance (disabled for distance rows, since it has only one sensible unit)">Unit</th>
+              <th title="Optional note for your own reference -- never read by the adjustment">Note</th>
+              <th title="Untick to exclude this observation from the adjustment without deleting it">Use</th><th></th>
             </tr>
           </thead>
           <tbody></tbody>

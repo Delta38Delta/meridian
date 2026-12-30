@@ -336,9 +336,9 @@ function renderObsTable() {
       <td><input value="${esc(o.id)}" data-f="id"/></td>
       <td>
         <select data-f="obs_type">
-          <option value="distance" ${o.obs_type === "distance" ? "selected" : ""}>distance</option>
+          <option value="distance" ${o.obs_type === "distance" ? "selected" : ""}>distance (D)</option>
           <option value="azimuth" ${o.obs_type === "azimuth" ? "selected" : ""}>azimuth</option>
-          <option value="angle" ${o.obs_type === "angle" ? "selected" : ""}>angle</option>
+          <option value="angle" ${o.obs_type === "angle" ? "selected" : ""}>angle (A)</option>
         </select>
       </td>
       <td><input value="${esc(o.from_point)}" data-f="from_point" title="station (for angle)"/></td>
