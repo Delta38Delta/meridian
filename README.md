@@ -1,17 +1,56 @@
 # Meridian — Survey Network Adjustment
 
-Meridian is an original 2D horizontal survey network adjustment application:
-weighted least-squares adjustment of distance, azimuth, and horizontal-angle
-observations, built for traceable, professionally-reviewable calculations
-rather than a black-box "answer". It is inspired by the purpose of tools
-like Star*Net but is an independent implementation with its own engine,
-API, and interface — no code, data, or UI from any existing product was
-used, and no claim of numerical agreement with any other product is made
-(none has been tested).
+Meridian is a free-standing survey network adjustment application. It runs
+weighted least-squares adjustments of distances, azimuths and horizontal
+angles (2D), and a separate adjustment of leveling runs (1D), and shows the
+working so another surveyor can review it.
 
-**Status: v1, 2D horizontal adjustment only.** See "Limitations" below and
-[`docs/ENGINE.md`](docs/ENGINE.md) §9 for exactly what is and is not
-implemented.
+It covers some of the same ground as Star\*Net but is an independent
+implementation with its own engine, API and interface. No code or UI from
+any existing product was used.
+
+![Adjustment results for the sample project](docs/images/results.png)
+
+**Current version: 1.5.0.** It is a personal project that is still being
+tested: check its results independently before relying on them for real
+work. See [Known limitations](#known-limitations-see-docsenginemd-9-for-the-full-precise-list).
+
+**What it does**
+
+* Imports points (PNEZD order) and observations from CSV, or lets you type
+  them in. Angles are DDD-MM-SS or decimal degrees; lengths are meters, feet
+  or US survey feet. Both are set once per project.
+* Holds control points fixed, or lets them adjust within a given uncertainty.
+* Reports residuals, standard deviations, error ellipses, the variance
+  factor and a chi-square test, and flags suspect observations without ever
+  removing them.
+* Adjusts leveling networks separately, including points with no Northing or
+  Easting.
+* Enters a traverse one row per station, with a raw closure check.
+* Opens the report and coordinates in their own window to print, save as PDF,
+  or save as text/CSV.
+
+**What it does not do:** combined 3D adjustment, GNSS vectors, slope or grid
+distance reductions, or correlated observations.
+
+## Has it been checked against anything?
+
+Once, in part. One real 2D traverse (7 stations, 21 observations, from a
+BCIT course assignment) was run in both Meridian and Star\*Net:
+
+* With the assignment's distance blunder left in, both failed the
+  chi-square test and their weighted sums of squares were 1.4% apart. The
+  adjusted coordinates of the two points compared differed by roughly
+  0.2 to 0.4 m; the blunder is tens of metres, so the fit is badly distorted.
+* Meridian flagged the blundered distance, and only that one.
+* With it unticked, Meridian passed chi-square with millimetre-level standard
+  deviations. There were **no Star\*Net figures to compare that clean run
+  with**, so millimetre agreement between the two has not been shown.
+
+The leveling adjustment has not been compared with any other package.
+Details, inputs and reports:
+[`validation/bcit_geom4091_q1/`](validation/bcit_geom4091_q1/VALIDATION_REPORT.md).
+Independent comparisons are very welcome; please open an issue.
 
 ## Why this stack
 
@@ -33,7 +72,8 @@ implemented.
 Requires Python 3.10+.
 
 ```bash
-cd "spin up anything"
+git clone https://github.com/Delta38Delta/meridian.git
+cd meridian
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
@@ -56,11 +96,13 @@ project** to populate it with the bundled example network, or import your
 own `points.csv` / `observations.csv` (column formats are shown on the
 page and documented in `docs/ENGINE.md` §2 and `engine/io_csv.py`).
 
+![Points and observations tables](docs/images/observations.png)
+
 ### Sharing this with someone else to try
 
-There's no hosted version and none is planned for v1 — everyone runs their
+There's no hosted version — everyone runs their
 own local copy, so each person's data stays on their own machine. Give
-them this repository (zip, `git clone`, however) and the four commands
+them this repository (zip, `git clone`, however) and the commands
 above; `http://localhost:8000/` is local to their machine, not a link you
 can send. If they update their copy later (e.g. `git pull`), they just
 restart the `uvicorn` command — no separate build or cache-clearing step.
@@ -153,9 +195,7 @@ for reference.
 
 ```
 $ python -m pytest -q
-....................................................................... [ 72%]
-............................                                            [100%]
-100 passed in 0.5s
+147 passed
 ```
 
 What the tests actually check (not just "it runs"):
@@ -230,10 +270,10 @@ What the tests actually check (not just "it runs"):
   requires an elevation, `elevation_std_dev` only meaningful when fixed,
   must be positive).
 
-No comparison against Star*Net or any other existing adjustment package
-has been performed; none is claimed.
+For the one comparison against Star\*Net, see "Has it been checked against
+anything?" above.
 
-## Implemented in v1
+## What is implemented
 
 * 2D horizontal networks: fixed control points, free points with
   approximate coordinates.
@@ -285,7 +325,7 @@ has been performed; none is claimed.
   feeds the variance factor and chi-square test. Isotropic only (one
   scalar std dev, no correlated/elliptical control uncertainty); see
   `docs/ENGINE.md` §6b.
-* Nonlinear nonlinear weighted least-squares engine: analytic Jacobian,
+* Nonlinear weighted least-squares engine: analytic Jacobian,
   SVD-based (not normal-equation-based) linear solve, documented
   convergence criterion, angular wraparound handling.
 * Diagnostics for insufficient observations, disconnected networks, and
