@@ -144,7 +144,8 @@ deviation blunder** (`d_DA_blunder`, noted as such in the CSV) specifically
 so a new user can see what a correctly flagged observation looks like —
 load the sample, run the adjustment, and check that `d_DA_blunder` is the
 one row marked `FLAGGED` in the results and the only one driving the
-global chi-square test to FAIL. A full adjustment report for this project
+global chi-square test to FAIL (high). Untick it and run again: the test
+passes. A full adjustment report for this project
 is checked in at [`examples/sample_report.txt`](examples/sample_report.txt)
 for reference.
 
@@ -299,8 +300,14 @@ has been performed; none is claimed.
   color-coded by type, error ellipses (with a clearly labelled
   exaggeration factor — they are almost never visible at true scale),
   pan and zoom.
-* Export of adjusted coordinates (CSV) and the full text adjustment
-  report.
+* Adjusted coordinates and the full adjustment report each open in their
+  own scrollable window to review, then print, save as PDF, or save as
+  CSV/text. The main window stays where it was.
+* Each angle/azimuth row can be switched between DDD-MM-SS and decimal
+  degrees, which converts the angle shown without changing the
+  measurement. Std devs are always shown in arcsec.
+* The global chi-square result says which side it failed on: HIGH
+  (possible blunder) or LOW (data fit better than the stated std devs).
 * **Traverse shorthand entry**: one row per station instead of one row per
   observation, with automatic approximate-coordinate computation and
   DDD-MM-SS angle input, plus a raw (pre-least-squares) loop/link closure check —

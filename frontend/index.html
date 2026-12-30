@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Meridian v1.4.0 &mdash; Survey Network Adjustment</title>
+  <title>Meridian v1.4.3 &mdash; Survey Network Adjustment</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -24,7 +24,7 @@
       </div>
     </div>
     <div class="topbar-note">
-      2D horizontal adjustment, separate 1D leveling &middot; <span id="appVersion">v1.4.0</span>
+      2D horizontal adjustment, separate 1D leveling &middot; <span id="appVersion">v1.4.3</span>
       <button id="editProjectBtn" class="btn btn-small" hidden>Project settings</button>
     </div>
   </header>
@@ -254,8 +254,8 @@
               <th title="The backsight -- the point sighted first, before turning the angle">From</th>
               <th title="The foresight -- the point sighted after turning the angle from the backsight">To</th>
               <th title="The angle actually measured in the field, before any adjustment -- accepts DDD-MM-SS (163-59-30) or a plain decimal degree">Angle</th>
-              <th title="How precise you trust this angle to be (one standard deviation, in the Unit column) -- leave blank to use the project's default error model instead">Std dev</th>
-              <th title="Unit for Std dev: arcseconds or decimal degrees">Unit</th>
+              <th title="How the angle is shown: DDD-MM-SS or decimal degrees. Switching it converts the angle for you; the measurement itself does not change.">Unit</th>
+              <th title="How precise you trust this angle to be (one standard deviation), always in arcseconds -- leave blank to use the project's default error model instead">Std dev (arcsec)</th>
               <th title="Optional note for your own reference -- never read by the adjustment">Note</th><th></th>
             </tr>
           </thead>
@@ -298,8 +298,8 @@
               <th title="The station the measurement was taken from">From</th>
               <th title="The point measured to">To</th>
               <th title="The azimuth actually measured in the field, before any adjustment -- accepts DDD-MM-SS (036-52-12) or a plain decimal degree">Azimuth</th>
-              <th title="How precise you trust this azimuth to be (one standard deviation, in the Unit column) -- leave blank to use the project's default error model instead">Std dev</th>
-              <th title="Unit for Std dev: arcseconds or decimal degrees">Unit</th>
+              <th title="How the azimuth is shown: DDD-MM-SS or decimal degrees. Switching it converts the azimuth for you; the measurement itself does not change.">Unit</th>
+              <th title="How precise you trust this azimuth to be (one standard deviation), always in arcseconds -- leave blank to use the project's default error model instead">Std dev (arcsec)</th>
               <th title="Optional note for your own reference -- never read by the adjustment">Note</th><th></th>
             </tr>
           </thead>
@@ -345,8 +345,8 @@
       </p>
 
       <div class="export-row">
-        <button id="exportCoordsBtn" class="btn">Export adjusted coordinates (CSV)</button>
-        <button id="exportReportBtn" class="btn">Export full report (.txt)</button>
+        <button id="exportCoordsBtn" class="btn">View adjusted coordinates (print / save CSV)</button>
+        <button id="exportReportBtn" class="btn">View full report (print / save)</button>
       </div>
     </section>
 
@@ -406,7 +406,7 @@
         </div>
 
         <div class="export-row">
-          <button id="exportLevelReportBtn" class="btn">Export full report (.txt)</button>
+          <button id="exportLevelReportBtn" class="btn">View full report (print / save)</button>
         </div>
       </div>
     </section>

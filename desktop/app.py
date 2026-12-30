@@ -72,11 +72,18 @@ class Api:
         # content directly in create_window(html=...) -- a known pywebview/
         # WKWebView timing quirk. Giving it empty content up front and
         # loading the real html once the window's `loaded` event fires
-        # reliably avoids it.
+        # reliably avoids it. The handler must detach itself first: load_html
+        # fires `loaded` again, so otherwise the window reloads forever and
+        # can't be scrolled, printed or saved from.
         window = webview.create_window(
-            title, html="", width=820, height=780, min_size=(480, 360), js_api=self
+            title, html="", width=1040, height=800, min_size=(480, 360), js_api=self
         )
-        window.events.loaded += lambda: window.load_html(html)
+
+        def load_once() -> None:
+            window.events.loaded -= load_once
+            window.load_html(html)
+
+        window.events.loaded += load_once
 
     def save_text(self, suggested_name: str, text: str) -> bool:
         window = webview.windows[-1]

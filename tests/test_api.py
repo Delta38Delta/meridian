@@ -35,6 +35,14 @@ def test_example_round_trips_through_import_and_adjust():
     ]
     assert flagged_ids == ["d_DA_blunder"]
     assert "Survey Network Adjustment Report" in body["report"]
+    chi = body["result"]["chi_square_test"]
+    assert chi["statistic"] > chi["upper_critical"]
+
+    # The blunder is the only thing wrong with the sample: untick it and it passes.
+    for o in net["observations"]:
+        o["enabled"] = o["id"] != "d_DA_blunder"
+    clean = client.post("/api/adjust", json={"network": net}).json()["result"]
+    assert clean["chi_square_test"]["passed"] is True
 
 
 def test_invalid_csv_returns_422_with_errors():

@@ -315,3 +315,31 @@ def test_report_includes_project_name_when_given():
     result = AdjustmentEngine(net).run()
     report = generate_report(net, result, project_name="BCIT GEOM 4091 Lab 12")
     assert "Project: BCIT GEOM 4091 Lab 12" in report
+
+
+def test_report_keeps_precision_of_a_std_dev_given_in_degrees():
+    # 3 arcsec expressed in degrees; at 4 decimals this printed as 0.0008 (2.9").
+    net = Network()
+    net.add_point(Point("A", 0, 0, kind=PointKind.FIXED))
+    net.add_point(Point("B", 0, 100, kind=PointKind.FREE))
+    net.add_observation(Observation("d", ObservationType.DISTANCE, "A", "B", 100.0, 0.01))
+    net.add_observation(
+        Observation("az", ObservationType.AZIMUTH, "A", "B", 0.0, 3 / 3600, std_dev_unit=AngleUnit.DEGREES)
+    )
+    result = AdjustmentEngine(net).run()
+    assert "0.0008333  deg" in generate_report(net, result)
+
+
+def test_report_says_which_side_the_chi_square_test_failed_on():
+    def report_for(second_distance):
+        net = Network()
+        net.add_point(Point("A", 0, 0, kind=PointKind.FIXED))
+        net.add_point(Point("B", 0, 100, kind=PointKind.FREE))
+        net.add_observation(Observation("az", ObservationType.AZIMUTH, "A", "B", 0.0, 3.0))
+        net.add_observation(Observation("d1", ObservationType.DISTANCE, "A", "B", 100.0, 0.01))
+        net.add_observation(Observation("d2", ObservationType.DISTANCE, "A", "B", second_distance, 0.01))
+        return generate_report(net, AdjustmentEngine(net).run())
+
+    assert "FAILED LOW" in report_for(100.0)
+    assert "PASSED" in report_for(100.014)
+    assert "FAILED HIGH" in report_for(100.2)

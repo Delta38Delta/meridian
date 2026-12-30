@@ -12,6 +12,7 @@ from .adjustment import AdjustmentResult, AdjustmentStatus
 from .leveling import LevelAdjustmentResult, LevelAdjustmentStatus, LevelNetwork
 from .model import Network, ObservationType, PointKind
 from .project import AngularDisplayUnit, format_dms
+from .stats import ChiSquareTestResult
 
 _OBS_LABEL = {
     ObservationType.DISTANCE: "Distance",
@@ -37,6 +38,20 @@ def _fmt_obs_value(
     if obs_type != ObservationType.DISTANCE and angular_display_unit == AngularDisplayUnit.DMS:
         return format_dms(value)
     return f"{value:.{digits}f}"
+
+
+def _chi_square_verdict(cs: ChiSquareTestResult) -> str:
+    if cs.passed:
+        return "PASSED -- consistent with stated observation precisions"
+    if cs.statistic < cs.lower_critical:
+        return (
+            "FAILED LOW -- residuals are smaller than the stated precisions predict: the observations agree "
+            "better than claimed. This does not point to a blunder; the std devs are probably too large"
+        )
+    return (
+        "FAILED HIGH -- residuals are larger than the stated precisions predict (check for blunders or "
+        "std devs that are too small)"
+    )
 
 
 def generate_report(
@@ -79,7 +94,9 @@ def generate_report(
     for o in network.observations:
         unit = "m" if o.obs_type == ObservationType.DISTANCE else o.std_dev_unit.value
         value_str = _fmt_obs_value(o.value, o.obs_type, angular_display_unit)
-        std_dev_str = f"{o.std_dev:.4f}" if o.std_dev is not None else "(default)"
+        # 1 arcsec is 0.00028 deg, so 4 decimals would lose most of a degree value.
+        decimals = 7 if unit == "deg" else 4
+        std_dev_str = f"{o.std_dev:.{decimals}f}" if o.std_dev is not None else "(default)"
         suffix = "  [DISABLED -- excluded from adjustment]" if not o.enabled else ""
         w(
             f"{o.id:<15}{_OBS_LABEL[o.obs_type]:<15}{o.from_point:<8}{o.to_point:<8}"
@@ -198,8 +215,7 @@ def generate_report(
         if cs.applicable:
             w(f"Statistic (WSS): {cs.statistic:.6f}, dof={cs.degrees_of_freedom}, alpha={cs.alpha}")
             w(f"Acceptance interval: [{cs.lower_critical:.4f}, {cs.upper_critical:.4f}]")
-            w(f"Result: {'PASSED' if cs.passed else 'FAILED'} -- consistent with stated observation precisions" if cs.passed else
-              f"Result: {'PASSED' if cs.passed else 'FAILED'} -- residuals inconsistent with stated observation precisions (check for blunders or misestimated std devs)")
+            w(f"Result: {_chi_square_verdict(cs)}")
         else:
             w(f"Not applicable: {cs.note}")
         w("")
@@ -352,8 +368,7 @@ def generate_level_report(
         if cs.applicable:
             w(f"Statistic (WSS): {cs.statistic:.6f}, dof={cs.degrees_of_freedom}, alpha={cs.alpha}")
             w(f"Acceptance interval: [{cs.lower_critical:.4f}, {cs.upper_critical:.4f}]")
-            w(f"Result: {'PASSED' if cs.passed else 'FAILED'} -- consistent with stated observation precisions" if cs.passed else
-              f"Result: {'PASSED' if cs.passed else 'FAILED'} -- residuals inconsistent with stated observation precisions (check for blunders or misestimated std devs)")
+            w(f"Result: {_chi_square_verdict(cs)}")
         else:
             w(f"Not applicable: {cs.note}")
         w("")

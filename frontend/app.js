@@ -4,9 +4,9 @@
 
 // Single source of truth for the version shown in both the page <title>
 // and the topbar's "#appVersion" span below -- no templating/build step
-// here, so bump this AND desktop/meridian.spec's two "1.4.0" strings
+// here, so bump this AND desktop/meridian.spec's two "1.4.3" strings
 // together on every release (see "Build the Mac app" in README.md).
-const MERIDIAN_VERSION = "1.4.0";
+const MERIDIAN_VERSION = "1.4.3";
 document.title = `Meridian v${MERIDIAN_VERSION} \u2014 Survey Network Adjustment`;
 document.getElementById("appVersion").textContent = `v${MERIDIAN_VERSION}`;
 
@@ -101,7 +101,7 @@ async function mergeImportCsv(pointsCsv, observationsCsv) {
     return false;
   }
   body.new_points.forEach((p) => state.points.push({ ...p }));
-  body.new_observations.forEach((o) => state.observations.push({ ...o }));
+  body.new_observations.forEach((o) => state.observations.push(withArcsecStdDev(o)));
   body.new_level_observations.forEach((o) => state.levelObservations.push({ ...o }));
   showImportErrors([]);
   renderPointsTable();
@@ -247,7 +247,7 @@ $("traverseAddBtn").addEventListener("click", async () => {
   const body = await postTraverse("/api/traverse/expand", csv);
   if (!body) return;
   body.new_points.forEach((p) => state.points.push({ ...p }));
-  body.new_observations.forEach((o) => state.observations.push({ ...o }));
+  body.new_observations.forEach((o) => state.observations.push(withArcsecStdDev(o)));
   renderPointsTable();
   renderObsTables();
   renderPlot();
@@ -410,10 +410,30 @@ function obsRowHtml(o, fields) {
   `;
 }
 
+// A row shows its angle in the project's angular display until its own Unit
+// is switched. Only the display changes: o.value is always decimal degrees.
+function obsAngleDisplay(o) {
+  return (o.angle_dms ?? obsAngleFieldIsDms()) ? decimalDegreesToDms(o.value) : String(Number(o.value.toFixed(8)));
+}
+
 function obsAngleValueCell(o) {
-  const isDms = obsAngleFieldIsDms();
-  const display = isDms ? decimalDegreesToDms(o.value) : o.value;
-  return `<input type="${isDms ? "text" : "number"}" ${isDms ? "" : 'step="any"'} value="${esc(display)}" data-f="value"/>`;
+  return `<input type="text" value="${esc(obsAngleDisplay(o))}" data-f="value"/>`;
+}
+
+function obsAngleUnitCell(o) {
+  const isDms = o.angle_dms ?? obsAngleFieldIsDms();
+  return `<select data-f="angle_unit">
+    <option value="dms" ${isDms ? "selected" : ""}>DDD-MM-SS</option>
+    <option value="deg" ${isDms ? "" : "selected"}>deg</option>
+  </select>`;
+}
+
+// Angle/azimuth std devs are always held and shown in arcsec, whatever unit
+// an imported file used. Distance std devs are in the linear unit: untouched.
+function withArcsecStdDev(o) {
+  if (o.obs_type === "distance" || o.std_dev_unit !== "deg") return { ...o };
+  const std_dev = o.std_dev == null ? null : Number((o.std_dev * 3600).toPrecision(8));
+  return { ...o, std_dev, std_dev_unit: "sec" };
 }
 
 function wireObsRow(tr, o, idx, { angleValue = false } = {}) {
@@ -424,6 +444,7 @@ function wireObsRow(tr, o, idx, { angleValue = false } = {}) {
       if (f === "value" && angleValue) {
         try {
           o.value = parseAngleOrDecimal(e.target.value);
+          e.target.value = obsAngleDisplay(o);
           e.target.classList.remove("field-error");
           e.target.title = "";
         } catch (err) {
@@ -437,6 +458,12 @@ function wireObsRow(tr, o, idx, { angleValue = false } = {}) {
         o.std_dev = e.target.value === "" ? null : parseFloat(e.target.value);
       } else if (f === "enabled") {
         o.enabled = e.target.checked;
+      } else if (f === "angle_unit") {
+        o.angle_dms = e.target.value === "dms";
+        const angle = tr.querySelector('[data-f="value"]');
+        angle.value = obsAngleDisplay(o);
+        angle.classList.remove("field-error");
+        angle.title = "";
       } else {
         o[f] = e.target.value;
       }
@@ -463,13 +490,8 @@ function renderObsTables() {
         <td><input value="${esc(o.to_point)}" data-f="to_point" title="backsight"/></td>
         <td><input value="${esc(o.at_point || "")}" data-f="at_point" title="foresight"/></td>
         <td>${obsAngleValueCell(o)}</td>
+        <td>${obsAngleUnitCell(o)}</td>
         <td><input type="number" step="any" value="${o.std_dev ?? ""}" data-f="std_dev" placeholder="(project default)"/></td>
-        <td>
-          <select data-f="std_dev_unit">
-            <option value="sec" ${o.std_dev_unit === "sec" ? "selected" : ""}>arcsec</option>
-            <option value="deg" ${o.std_dev_unit === "deg" ? "selected" : ""}>deg</option>
-          </select>
-        </td>
       `);
       wireObsRow(tr, o, idx, { angleValue: true });
       angleBody.appendChild(tr);
@@ -487,13 +509,8 @@ function renderObsTables() {
         <td><input value="${esc(o.from_point)}" data-f="from_point"/></td>
         <td><input value="${esc(o.to_point)}" data-f="to_point"/></td>
         <td>${obsAngleValueCell(o)}</td>
+        <td>${obsAngleUnitCell(o)}</td>
         <td><input type="number" step="any" value="${o.std_dev ?? ""}" data-f="std_dev" placeholder="(project default)"/></td>
-        <td>
-          <select data-f="std_dev_unit">
-            <option value="sec" ${o.std_dev_unit === "sec" ? "selected" : ""}>arcsec</option>
-            <option value="deg" ${o.std_dev_unit === "deg" ? "selected" : ""}>deg</option>
-          </select>
-        </td>
       `);
       wireObsRow(tr, o, idx, { angleValue: true });
       azBody.appendChild(tr);
@@ -629,14 +646,14 @@ function renderLevelResults(result) {
     stats.push(["Degrees of freedom", result.redundancy.degrees_of_freedom]);
   }
   if (result.variance_factor && result.variance_factor.applicable) {
-    stats.push(["Est. variance factor (σ₀²)", result.variance_factor.sigma0_squared.toFixed(4)]);
+    stats.push(['Est. variance factor (<span class="symbol">σ₀²</span>)', result.variance_factor.sigma0_squared.toFixed(4)]);
   }
   if (result.chi_square_test && result.chi_square_test.applicable) {
-    stats.push(["Global χ² test", result.chi_square_test.passed ? "PASSED" : "FAILED"]);
+    stats.push(['Global <span class="symbol">χ²</span> test', chiSquareVerdict(result.chi_square_test).label]);
   }
   $("levelStatsSummary").innerHTML = stats
     .map(([label, value]) => `<div class="stat-card"><div class="label">${label}</div><div class="value">${value}</div></div>`)
-    .join("");
+    .join("") + chiSquareNoteHtml(result.chi_square_test);
 
   renderLevelResultsPointsTable(result);
   renderLevelResultsObsTable(result);
@@ -806,14 +823,14 @@ function renderResults(result) {
     stats.push(["Degrees of freedom", result.redundancy.degrees_of_freedom]);
   }
   if (result.variance_factor && result.variance_factor.applicable) {
-    stats.push(["Est. variance factor (σ₀²)", result.variance_factor.sigma0_squared.toFixed(4)]);
+    stats.push(['Est. variance factor (<span class="symbol">σ₀²</span>)', result.variance_factor.sigma0_squared.toFixed(4)]);
   }
   if (result.chi_square_test && result.chi_square_test.applicable) {
-    stats.push(["Global χ² test", result.chi_square_test.passed ? "PASSED" : "FAILED"]);
+    stats.push(['Global <span class="symbol">χ²</span> test', chiSquareVerdict(result.chi_square_test).label]);
   }
   $("statsSummary").innerHTML = stats
     .map(([label, value]) => `<div class="stat-card"><div class="label">${label}</div><div class="value">${value}</div></div>`)
-    .join("");
+    .join("") + chiSquareNoteHtml(result.chi_square_test);
 
   renderResultsPointsTable(result);
   renderResultsObsTable(result);
@@ -878,6 +895,21 @@ function renderResultsObsTable(result) {
   });
 }
 
+// Mirrors engine/report.py's _chi_square_verdict(). "FAILED" alone reads as
+// "something is wrong", but failing low means the data fit better than claimed.
+function chiSquareVerdict(cs) {
+  const range = `Statistic ${fmt(cs.statistic, 2)}, expected between ${fmt(cs.lower_critical, 2)} and ${fmt(cs.upper_critical, 2)}.`;
+  if (cs.passed) return { label: "PASSED", note: `${range} The residuals agree with the std devs you entered.` };
+  if (cs.statistic < cs.lower_critical) {
+    return { label: "FAILED LOW", note: `${range} The residuals are smaller than your std devs predict: the measurements agree better than you claimed. This does not point to a blunder; the std devs are probably too large.` };
+  }
+  return { label: "FAILED HIGH", note: `${range} The residuals are larger than your std devs predict: look for a blunder (check flagged rows), or std devs that are too small.` };
+}
+
+function chiSquareNoteHtml(cs) {
+  return cs && cs.applicable ? `<p class="chi-note">${chiSquareVerdict(cs).note}</p>` : "";
+}
+
 function fmt(x, digits) {
   if (x === null || x === undefined) return "";
   return Number(x).toFixed(digits);
@@ -905,33 +937,48 @@ function downloadText(filename, text) {
 // bridge), leaving the main window untouched. In a plain browser (dev
 // mode, no pywebview bridge) it opens a normal new tab/window, where
 // download already works fine.
-function buildReportHtml(title, filename, reportText) {
+// `text` is what gets saved; `previewHtml`, if given, is shown in its place.
+function buildReportHtml(title, filename, reportText, previewHtml) {
   const t = escHtml(title);
-  const body = escHtml(reportText).replace(/^(={3,}.*|-{2,} .* -{2,}|-- .* --)$/gm, "<strong>$1</strong>");
+  const ext = filename.slice(filename.lastIndexOf("."));
+  const body = previewHtml || "<pre>" + escHtml(reportText).replace(/^(={3,}.*|-{2,} .* -{2,}|-- .* --)$/gm, "<strong>$1</strong>") + "</pre>";
   return `<!doctype html>
 <html><head><meta charset="utf-8"><title>${t}</title>
 <style>
   :root { color-scheme: light; }
   body { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; line-height: 1.5;
-         background: #fbfbfa; color: #1b2430; margin: 0; padding: 24px 28px 48px; }
+         background: #fbfbfa; color: #1b2430; margin: 0; height: 100vh; display: flex; flex-direction: column; }
+  header { padding: 18px 28px 12px; border-bottom: 1px solid #dfe3e8; }
+  main { flex: 1; min-height: 0; overflow: auto; padding: 16px 28px 40px; }
   h1 { font-family: -apple-system, "Helvetica Neue", sans-serif; font-size: 1.1rem; margin: 0 0 4px; color: #0d2a4a; }
-  .toolbar { position: sticky; top: 0; background: #fbfbfa; padding: 10px 0 14px; margin-bottom: 10px;
-             border-bottom: 1px solid #dfe3e8; display: flex; align-items: center; gap: 10px; }
+  .toolbar { padding-top: 8px; display: flex; align-items: center; gap: 10px; }
   button { font-family: -apple-system, sans-serif; font-size: 13px; padding: 6px 14px; border-radius: 6px;
            border: 1px solid #c7ccd4; background: #fff; cursor: pointer; }
   button:hover { background: #f0f2f5; }
-  pre { white-space: pre-wrap; word-wrap: break-word; margin: 0; }
+  pre { white-space: pre-wrap; min-width: 120ch; margin: 0; font: inherit; }
   strong { color: #0d2a4a; }
+  table { border-collapse: collapse; }
+  th, td { padding: 5px 16px 5px 0; text-align: right; border-bottom: 1px solid #e6e9ed; white-space: nowrap; }
+  th:first-child, td:first-child, th:nth-child(4), td:nth-child(4) { text-align: left; }
   .save-status { font-family: -apple-system, sans-serif; font-size: 12px; color: #567; }
+  @media print {
+    body { display: block; height: auto; font-size: 8px; background: #fff; }
+    main { overflow: visible; padding: 0; }
+    header { padding: 0 0 8px; }
+    .toolbar { display: none; }
+    pre { min-width: 0; }
+  }
 </style></head>
 <body>
+  <header>
   <h1>${t}</h1>
   <div class="toolbar">
     <button onclick="window.print()">Print / Save as PDF</button>
-    <button onclick="saveReport()">Save as .txt&hellip;</button>
+    <button onclick="saveReport()">Save as ${escHtml(ext)}&hellip;</button>
     <span id="saveStatus" class="save-status"></span>
   </div>
-  <pre>${body}</pre>
+  </header>
+  <main>${body}</main>
   <script>
     const REPORT_TEXT = ${JSON.stringify(reportText).replace(/<\/script/gi, "<\\/script")};
     const REPORT_FILENAME = ${JSON.stringify(filename).replace(/<\/script/gi, "<\\/script")};
@@ -952,9 +999,9 @@ function buildReportHtml(title, filename, reportText) {
 </body></html>`;
 }
 
-async function showReport(title, filename, reportText) {
+async function showReport(title, filename, reportText, previewHtml) {
   if (window.pywebview && window.pywebview.api && window.pywebview.api.show_report) {
-    await window.pywebview.api.show_report(title, buildReportHtml(title, filename, reportText));
+    await window.pywebview.api.show_report(title, buildReportHtml(title, filename, reportText, previewHtml));
     return;
   }
   const w = window.open("", "_blank");
@@ -963,7 +1010,7 @@ async function showReport(title, filename, reportText) {
     return;
   }
   w.document.open();
-  w.document.write(buildReportHtml(title, filename, reportText));
+  w.document.write(buildReportHtml(title, filename, reportText, previewHtml));
   w.document.close();
 }
 
@@ -971,11 +1018,16 @@ $("exportCoordsBtn").addEventListener("click", () => {
   if (!state.lastResult) return;
   const points = state.lastResult.points || {};
   const lines = ["id,easting,northing,kind,std_dev_e,std_dev_n"];
+  const rows = [];
   Object.keys(points).sort().forEach((pid) => {
     const p = points[pid];
     lines.push([pid, p.easting, p.northing, p.kind, p.std_dev_e ?? "", p.std_dev_n ?? ""].join(","));
+    const cells = [pid, fmt(p.easting, 4), fmt(p.northing, 4), p.kind, fmt(p.std_dev_e, 4), fmt(p.std_dev_n, 4)];
+    rows.push(`<tr>${cells.map((c) => `<td>${escHtml(c)}</td>`).join("")}</tr>`);
   });
-  downloadText("adjusted_coordinates.csv", lines.join("\n") + "\n");
+  const preview = `<table><thead><tr><th>ID</th><th>Easting</th><th>Northing</th><th>Kind</th><th>Std E</th><th>Std N</th></tr></thead>
+    <tbody>${rows.join("")}</tbody></table>`;
+  showReport("Meridian Adjusted Coordinates", "adjusted_coordinates.csv", lines.join("\n") + "\n", preview);
 });
 
 $("exportReportBtn").addEventListener("click", () => {
@@ -1006,7 +1058,12 @@ function renderPlot() {
   const svg = $("networkPlot");
   svg.innerHTML = "";
   const pts = worldPoints();
-  const ids = Object.keys(pts);
+  // A point used only in the separate Leveling network (no Easting/Northing
+  // at all -- see Point.easting in engine/model.py) has no horizontal
+  // position to plot. Without this filter, its null coordinates coerce to 0
+  // in the Math.min/max below and badly skew the plot's bounds for every
+  // other point.
+  const ids = Object.keys(pts).filter((id) => pts[id].easting != null && pts[id].northing != null);
   if (ids.length === 0) {
     renderLegend([]);
     return;
@@ -1037,7 +1094,7 @@ function renderPlot() {
       ? [[o.from_point, o.to_point], [o.from_point, o.at_point]]
       : [[o.from_point, o.to_point]];
     pairs.forEach(([a, b]) => {
-      if (!pts[a] || !pts[b]) return;
+      if (!pts[a] || !pts[b] || pts[a].easting == null || pts[b].easting == null) return;
       const [x1, y1] = toScreen(pts[a].easting, pts[a].northing);
       const [x2, y2] = toScreen(pts[b].easting, pts[b].northing);
       const line = document.createElementNS(svgns, "line");
