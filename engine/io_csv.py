@@ -3,9 +3,13 @@
 Import is intentionally strict: every row is validated, and ALL problems
 found are collected and raised together (as a NetworkValidationError)
 rather than stopping at the first error or silently skipping bad rows.
-Nothing is auto-corrected (e.g. a missing std_dev is an error, never
-defaulted to some assumed precision) -- see the project's design
-principle of never silently inventing inputs.
+Nothing is auto-corrected -- see the project's design principle of never
+silently inventing inputs. The one deliberate exception: an
+observations.csv row may leave std_dev blank, in which case the project's
+default a priori error model for that observation type is used instead
+(see engine/project.py ProjectSettings) -- that is an explicit, configured
+fallback, not a guess, and it is still a reported error if no matching
+default is configured for that type.
 
 Expected CSV schemas:
 
@@ -38,6 +42,9 @@ observations.csv columns:
   id, obs_type, from_point, to_point, at_point, value, std_dev, std_dev_unit, note, enabled
   - obs_type: "distance" | "azimuth" | "angle" (case-insensitive)
   - at_point: required for "angle" rows (the foresight point), blank otherwise
+  - std_dev: optional. Blank means "use the project's default a priori
+    error model for this observation type" (set on the project start
+    page) -- an error if no matching default is configured.
   - std_dev_unit: "sec" or "deg"; ignored for distance rows (always the
     project's linear unit)
   - enabled: optional; "true"/"false" (also accepts "1"/"0", "yes"/"no",
@@ -231,7 +238,7 @@ def parse_observations_csv(text: str) -> tuple[list[Observation], list[str]]:
     observations: list[Observation] = []
     seen_ids: set[str] = set()
     reader = _case_insensitive_reader(text)
-    required = ["id", "obs_type", "from_point", "to_point", "value", "std_dev"]
+    required = ["id", "obs_type", "from_point", "to_point", "value"]
     missing = [f for f in required if f not in (reader.fieldnames or [])]
     if missing:
         raise NetworkValidationError([f"observations.csv is missing required column(s): {missing}"])
@@ -271,14 +278,17 @@ def parse_observations_csv(text: str) -> tuple[list[Observation], list[str]]:
         except ValueError:
             errors.append(f"observations.csv line {line_no} ({oid}): value is not a number")
             continue
-        try:
-            std_dev = float(_get(row, "std_dev"))
-        except ValueError:
-            errors.append(f"observations.csv line {line_no} ({oid}): std_dev is not a number")
-            continue
-        if std_dev <= 0:
-            errors.append(f"observations.csv line {line_no} ({oid}): std_dev must be > 0, got {std_dev}")
-            continue
+        std_dev_raw = _get(row, "std_dev")
+        std_dev: float | None = None
+        if std_dev_raw:
+            try:
+                std_dev = float(std_dev_raw)
+            except ValueError:
+                errors.append(f"observations.csv line {line_no} ({oid}): std_dev is not a number")
+                continue
+            if std_dev <= 0:
+                errors.append(f"observations.csv line {line_no} ({oid}): std_dev must be > 0, got {std_dev}")
+                continue
 
         unit_raw = _get(row, "std_dev_unit").lower() or "sec"
         if unit_raw not in ("sec", "deg"):

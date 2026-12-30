@@ -110,9 +110,10 @@ steps for the common case of a sequential traverse:
 * Approximate starting coordinates for free stations are computed
   automatically by dead-reckoning the angle+distance chain, instead of by
   hand.
-* `angle` accepts plain decimal degrees or a D-M-S string
-  (`163-59-30`, `163°59'30"`) — a common field/export format this engine's
-  own observations.csv does not otherwise accept.
+* `angle` accepts plain decimal degrees or a DDD-MM-SS string, degrees
+  zero-padded to 3 digits per survey convention (`163-59-30`, `009-15-30`,
+  `163°59'30"`) — a common field/export format this engine's own
+  observations.csv does not otherwise accept.
 * Works for an **open** traverse, a **loop** traverse (last row repeats
   the first row's station id), and a **closed/link** traverse (last row is
   a second, already-known point) — all three are the same kind of network
@@ -209,8 +210,8 @@ What the tests actually check (not just "it runs"):
 * **API** (`tests/test_api.py`): the example project round-trips through
   import → adjust over real HTTP, and a malformed import / an
   under-determined network both come back as reported errors, not 500s.
-* **Traverse shorthand & closure** (`tests/test_traverse.py`): D-M-S angle
-  parsing; a hand-checkable square loop and straight link traverse, each
+* **Traverse shorthand & closure** (`tests/test_traverse.py`): DDD-MM-SS
+  angle parsing; a hand-checkable square loop and straight link traverse, each
   with a deliberately-introduced blunder the misclosure check must
   reproduce exactly; the expanded points/observations feed the real
   adjustment engine and converge; and the shorthand's own error cases
@@ -236,7 +237,25 @@ has been performed; none is claimed.
 * 2D horizontal networks: fixed control points, free points with
   approximate coordinates.
 * Distance, azimuth, and horizontal-angle (angle right) observations,
-  each with an explicit, required standard deviation and unit.
+  each with a standard deviation and unit. An observation's std_dev can
+  be given explicitly, or left blank to fall back to a per-project
+  default instrument a priori error model (distance = constant + PPM,
+  angle/azimuth = flat arcsec) set once on the project settings page —
+  an explicit std_dev on a row always wins. Leaving a row blank with no
+  matching project default configured is reported as a clean
+  `missing_std_dev` result, never a crash or a silent guess.
+* **Project settings start page**: a first screen (shown before the
+  points/observations/adjustment page, "Project settings" in the
+  top bar re-opens it any time) for project name, linear unit
+  (display-only — no unit conversion), angular display unit (decimal
+  degrees or DDD-MM-SS, affects only report-text formatting), confidence
+  level, chi-square significance, coordinate tolerance, max iterations,
+  and the default instrument a priori error model above. Confidence
+  level and chi-square significance are deliberately independent
+  numbers — confidence level scales error ellipses only, chi-square
+  significance sets the global chi-square test's alpha only — matching
+  Star*Net's own Project Options, where the two are not the same
+  setting.
 * CSV import with full row-by-row validation (never silently skips or
   auto-corrects a bad row), editable points/observations tables, manual
   row add/delete, in all cases backed by the same server-side validation
@@ -272,8 +291,8 @@ has been performed; none is claimed.
 * Export of adjusted coordinates (CSV) and the full text adjustment
   report.
 * **Traverse shorthand entry**: one row per station instead of one row per
-  observation, with automatic approximate-coordinate computation and D-M-S
-  angle input, plus a raw (pre-least-squares) loop/link closure check —
+  observation, with automatic approximate-coordinate computation and
+  DDD-MM-SS angle input, plus a raw (pre-least-squares) loop/link closure check —
   see "Traverse shorthand entry & raw closure check" above.
 * A plain-text report (`engine/report.py`) that never describes a
   non-converged or datum-deficient run as "adjusted coordinates".
@@ -307,9 +326,13 @@ has been performed; none is claimed.
   horizontal+vertical solve. No GNSS vector observations, no
   instrument/target height handling, no distance reductions
   (slope-to-horizontal, ground-to-grid, etc.), and no survey instrument
-  error models (EDM scale/offset, circle graduation, etc.). None of
-  these is approximated by something else — they are simply absent, and
-  the software will not pretend otherwise.
+  *systematic* error models (EDM scale/offset, circle graduation, etc.).
+  None of these is approximated by something else — they are simply
+  absent, and the software will not pretend otherwise. (The project
+  settings page's "default instrument a priori error model" is a
+  different, much simpler thing — just a fallback *std_dev*, i.e. an
+  assumed random precision, for a blank observation row; it is not a
+  systematic correction model and does not change any computed value.)
 * Standardized residuals are **internally studentized** — see
   `docs/ENGINE.md` §7 for a specific, important limitation: in a
   low-redundancy network, a sufficiently large single blunder can

@@ -20,6 +20,44 @@ const state = {
 const $ = (id) => document.getElementById(id);
 
 // ---------------------------------------------------------------------
+// Project settings (start page) -- set once, sent with every adjustment
+// run (2D and leveling). The inputs stay in the DOM across show/hide
+// (see showStartPage/showMainApp below), so there is no separate copy of
+// this in `state` to keep in sync -- it's read straight from the DOM.
+// ---------------------------------------------------------------------
+
+function blankToNull(value) {
+  return value === "" || value === null || value === undefined ? null : Number(value);
+}
+
+function buildProjectPayload() {
+  return {
+    name: $("projName").value.trim(),
+    linear_unit: $("projLinearUnit").value,
+    angular_display_unit: $("projAngularUnit").value,
+    default_distance_std_dev_constant: blankToNull($("projDistConstant").value),
+    default_distance_std_dev_ppm: blankToNull($("projDistPpm").value),
+    default_angle_std_dev_arcsec: blankToNull($("projAngleArcsec").value),
+    default_azimuth_std_dev_arcsec: blankToNull($("projAzimuthArcsec").value),
+  };
+}
+
+function showMainApp() {
+  $("startPageWrap").hidden = true;
+  $("mainApp").hidden = false;
+  $("editProjectBtn").hidden = false;
+}
+
+function showStartPage() {
+  $("mainApp").hidden = true;
+  $("startPageWrap").hidden = false;
+}
+
+$("startContinueBtn").addEventListener("click", showMainApp);
+$("editProjectBtn").addEventListener("click", showStartPage);
+$("runPanelEditProjectLink").addEventListener("click", showStartPage);
+
+// ---------------------------------------------------------------------
 // CSV import
 // ---------------------------------------------------------------------
 
@@ -138,7 +176,8 @@ function existingObservationsPayload() {
   return state.observations.map((o) => ({
     id: o.id, obs_type: o.obs_type, from_point: o.from_point, to_point: o.to_point,
     at_point: o.obs_type === "angle" ? o.at_point : null,
-    value: Number(o.value), std_dev: Number(o.std_dev),
+    value: Number(o.value),
+    std_dev: o.std_dev != null && o.std_dev !== "" ? Number(o.std_dev) : null,
     std_dev_unit: o.obs_type === "distance" ? "sec" : o.std_dev_unit, note: o.note || "",
     enabled: o.enabled !== false,
   }));
@@ -306,7 +345,7 @@ function renderObsTable() {
       <td><input value="${esc(o.to_point)}" data-f="to_point" title="backsight (for angle)"/></td>
       <td><input value="${esc(o.at_point || "")}" data-f="at_point" title="foresight (angle only)" ${isAngle ? "" : "disabled placeholder='n/a'"}/></td>
       <td><input type="number" step="any" value="${o.value}" data-f="value"/></td>
-      <td><input type="number" step="any" value="${o.std_dev}" data-f="std_dev"/></td>
+      <td><input type="number" step="any" value="${o.std_dev ?? ""}" data-f="std_dev" placeholder="(project default)"/></td>
       <td>
         <select data-f="std_dev_unit" ${o.obs_type === "distance" ? "disabled" : ""}>
           <option value="sec" ${o.std_dev_unit === "sec" ? "selected" : ""}>arcsec</option>
@@ -322,7 +361,8 @@ function renderObsTable() {
       el.addEventListener("change", (e) => {
         const f = e.target.dataset.f;
         let v = e.target.value;
-        if (f === "value" || f === "std_dev") v = parseFloat(v);
+        if (f === "value") v = parseFloat(v);
+        if (f === "std_dev") v = v === "" ? null : parseFloat(v);
         if (f === "enabled") v = e.target.checked;
         o[f] = v;
         if (f === "obs_type" || f === "enabled") renderObsTable(); // toggle at_point / unit enabling, disabled styling
@@ -423,6 +463,7 @@ async function runLevelAdjustment() {
       points: existingPointsPayload(),
       observations: existingLevelObservationsPayload(),
     },
+    project: buildProjectPayload(),
   };
 
   let resp;
@@ -553,7 +594,7 @@ $("addPointBtn").addEventListener("click", () => {
 $("addObsBtn").addEventListener("click", () => {
   state.observations.push({
     id: `O${state.observations.length + 1}`, obs_type: "distance", from_point: "", to_point: "",
-    at_point: null, value: 0, std_dev: 0.01, std_dev_unit: "sec", note: "", enabled: true,
+    at_point: null, value: 0, std_dev: null, std_dev_unit: "sec", note: "", enabled: true,
   });
   renderObsTable();
 });
@@ -572,11 +613,13 @@ async function runAdjustment() {
       observations: existingObservationsPayload(),
     },
     options: {
-      coord_tol: Number($("optCoordTol").value),
-      max_iterations: parseInt($("optMaxIter").value, 10),
-      confidence_level: Number($("optConfidence").value),
+      coord_tol: Number($("projCoordTol").value),
+      max_iterations: parseInt($("projMaxIter").value, 10),
+      confidence_level: Number($("projConfidence").value),
+      chi_square_significance: Number($("projChiSquare").value),
       standardized_residual_flag_threshold: Number($("optFlagThreshold").value),
     },
+    project: buildProjectPayload(),
   };
 
   let resp;

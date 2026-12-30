@@ -35,7 +35,7 @@ class ObservationIn(BaseModel):
     to_point: str
     at_point: Optional[str] = None
     value: float
-    std_dev: float
+    std_dev: Optional[float] = None  # blank = use the project's default error model; see ProjectSettingsIn
     std_dev_unit: Literal["sec", "deg"] = "sec"
     note: str = ""
     enabled: bool = True
@@ -45,7 +45,22 @@ class AdjustOptions(BaseModel):
     coord_tol: float = 1e-5
     max_iterations: int = Field(default=30, ge=1, le=200)
     confidence_level: float = Field(default=0.95, gt=0.0, lt=1.0)
+    chi_square_significance: float = Field(default=0.95, gt=0.0, lt=1.0)
     standardized_residual_flag_threshold: float = 3.0
+
+
+class ProjectSettingsIn(BaseModel):
+    """Project-level settings, set once on Meridian's start page and sent
+    with every adjustment run -- see engine/project.py ProjectSettings for
+    what each field means and why confidence_level/chi_square_significance
+    (in AdjustOptions, not here) are kept separate from each other."""
+    name: str = ""
+    linear_unit: Literal["m", "ft", "usft"] = "m"
+    angular_display_unit: Literal["decimal", "dms"] = "decimal"
+    default_distance_std_dev_constant: Optional[float] = Field(default=None, ge=0.0)
+    default_distance_std_dev_ppm: Optional[float] = Field(default=None, ge=0.0)
+    default_angle_std_dev_arcsec: Optional[float] = Field(default=None, ge=0.0)
+    default_azimuth_std_dev_arcsec: Optional[float] = Field(default=None, ge=0.0)
 
 
 class NetworkIn(BaseModel):
@@ -56,6 +71,7 @@ class NetworkIn(BaseModel):
 class AdjustRequest(BaseModel):
     network: NetworkIn
     options: AdjustOptions = AdjustOptions()
+    project: ProjectSettingsIn = ProjectSettingsIn()
 
 
 class CsvImportRequest(BaseModel):
@@ -98,6 +114,7 @@ class LevelNetworkIn(BaseModel):
 
 class LevelAdjustRequest(BaseModel):
     network: LevelNetworkIn
+    project: ProjectSettingsIn = ProjectSettingsIn()  # only `.name` is used -- see generate_level_report
 
 
 class LevelCsvImportRequest(BaseModel):

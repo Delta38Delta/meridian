@@ -23,10 +23,87 @@
         <p class="tagline">Weighted least-squares survey network adjustment</p>
       </div>
     </div>
-    <div class="topbar-note">2D horizontal adjustment, separate 1D leveling &middot; v1</div>
+    <div class="topbar-note">
+      2D horizontal adjustment, separate 1D leveling &middot; v1
+      <button id="editProjectBtn" class="btn btn-small" hidden>Project settings</button>
+    </div>
   </header>
 
-  <main class="layout">
+  <div class="layout" id="startPageWrap">
+  <section class="panel" id="startPage">
+    <h2>Project settings</h2>
+    <p class="hint">
+      Set once per project; these apply to every adjustment run below until changed here again.
+      <code>Linear unit</code>/<code>Angular display</code> are labels only &mdash; Meridian does no unit
+      conversion, so whatever unit you declare is simply the unit every point/observation value is already in.
+      <code>Confidence level</code> scales error ellipses; <code>Chi-square significance</code> is a separate
+      number that sets the global chi-square test's acceptance interval &mdash; these are kept independent on
+      purpose (see docs/ENGINE.md).
+    </p>
+    <div class="options-row">
+      <label>Project name
+        <input type="text" id="projName" placeholder="e.g. BCIT GEOM 4091 Lab 12" />
+      </label>
+      <label>Linear unit
+        <select id="projLinearUnit">
+          <option value="m" selected>meters</option>
+          <option value="ft">feet</option>
+          <option value="usft">US survey feet</option>
+        </select>
+      </label>
+      <label>Angular display
+        <select id="projAngularUnit">
+          <option value="decimal" selected>decimal degrees</option>
+          <option value="dms">DDD-MM-SS</option>
+        </select>
+      </label>
+      <label>Confidence level
+        <select id="projConfidence">
+          <option value="0.90">90%</option>
+          <option value="0.95" selected>95%</option>
+          <option value="0.99">99%</option>
+        </select>
+      </label>
+      <label>Chi-square significance
+        <select id="projChiSquare">
+          <option value="0.90">90%</option>
+          <option value="0.95" selected>95%</option>
+          <option value="0.99">99%</option>
+        </select>
+      </label>
+      <label>Coordinate tolerance (units)
+        <input type="number" id="projCoordTol" value="0.00001" step="0.000001" min="0.0000001" />
+      </label>
+      <label>Max iterations
+        <input type="number" id="projMaxIter" value="30" min="1" max="200" />
+      </label>
+    </div>
+
+    <h3>Default instrument a priori error model
+      <span class="muted">(optional &mdash; used only as a fallback when an observation row leaves std_dev blank; an explicit std_dev on a row always wins)</span>
+    </h3>
+    <div class="options-row">
+      <label>Distance constant (linear unit)
+        <input type="number" id="projDistConstant" step="0.001" min="0" placeholder="e.g. 0.01" />
+      </label>
+      <label>Distance PPM
+        <input type="number" id="projDistPpm" step="0.1" min="0" placeholder="e.g. 5" />
+      </label>
+      <label>Angle (arcsec)
+        <input type="number" id="projAngleArcsec" step="0.1" min="0" placeholder="e.g. 3" />
+      </label>
+      <label>Azimuth (arcsec)
+        <input type="number" id="projAzimuthArcsec" step="0.1" min="0" placeholder="e.g. 3" />
+      </label>
+    </div>
+
+    <div class="file-row">
+      <button id="startContinueBtn" class="btn btn-primary btn-large">Continue &rarr;</button>
+    </div>
+  </section>
+  </div>
+
+  <main class="layout" id="mainApp" hidden>
     <section class="panel" id="importPanel">
       <h2>1. Import a network</h2>
       <p class="hint">
@@ -72,8 +149,9 @@
       <p class="hint">
         Columns: <code>station,bs_point,angle,angle_std_dev,angle_std_dev_unit,distance,distance_std_dev,easting,northing,kind,description,note</code>.
         One row per station, in walking order. <code>angle</code> is the angle right turned at that station, from
-        <code>bs_point</code> to the NEXT row's station &mdash; plain decimal degrees or D-M-S
-        (<code>163-59-30</code> / <code>163&deg;59'30&quot;</code>) are both accepted. <code>bs_point</code> defaults
+        <code>bs_point</code> to the NEXT row's station &mdash; plain decimal degrees or DDD-MM-SS
+        (<code>163-59-30</code>, <code>009-15-30</code> / <code>163&deg;59'30&quot;</code>) are both accepted,
+        degrees zero-padded to 3 digits per survey convention. <code>bs_point</code> defaults
         to the previous row's station (the first row must give it explicitly). Leave <code>easting/northing/kind</code>
         blank for an intermediate station &mdash; its approximate starting coordinate is computed automatically by
         dead-reckoning the angle+distance chain; give them on the first row (and, to close onto a second control
@@ -129,24 +207,13 @@
     <section class="panel" id="runPanel">
       <h2>3. Run adjustment</h2>
       <div class="options-row">
-        <label>Confidence level
-          <select id="optConfidence">
-            <option value="0.90">90%</option>
-            <option value="0.95" selected>95%</option>
-            <option value="0.99">99%</option>
-          </select>
-        </label>
-        <label>Coordinate tolerance (units)
-          <input type="number" id="optCoordTol" value="0.00001" step="0.000001" min="0.0000001" />
-        </label>
-        <label>Max iterations
-          <input type="number" id="optMaxIter" value="30" min="1" max="200" />
-        </label>
         <label>Flag threshold (|standardized residual|)
           <input type="number" id="optFlagThreshold" value="3.0" step="0.1" min="0.5" />
         </label>
         <button id="runBtn" class="btn btn-primary btn-large">Run adjustment</button>
       </div>
+      <p class="hint">Confidence level, chi-square significance, coordinate tolerance and max iterations are set
+        once on the project settings page (<button id="runPanelEditProjectLink" class="link-btn" type="button">edit</button>).</p>
       <div id="runErrors" class="errors" role="alert"></div>
     </section>
 

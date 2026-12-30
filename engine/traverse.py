@@ -24,7 +24,8 @@ One row per station, IN WALKING ORDER. Columns:
 * `angle` / `angle_std_dev` / `angle_std_dev_unit`: the angle RIGHT turned
   at this station, from `bs_point` to the NEXT row's station (the
   foresight). `angle` accepts plain decimal degrees (163.991667) or a
-  D-M-S string (163-59-30, 163 59 30, 163°59'30"). A precision
+  DDD-MM-SS string -- degrees zero-padded to 3 digits per survey
+  convention (163-59-30, 009-15-30, 163°59'30"). A precision
   (`angle_std_dev`) must be given whenever `angle` is -- never assumed.
 * `distance` / `distance_std_dev`: the horizontal distance from this
   station to the NEXT row's station. Same "no assumed precision" rule.
@@ -80,7 +81,9 @@ def _get(row: dict, key: str) -> str:
 
 def parse_angle_value(raw: str) -> float:
     """Decimal degrees, accepting either a plain float ("163.991667") or a
-    D-M-S string ("163-59-30", "163 59 30", "163°59'30\"")."""
+    DDD-MM-SS string -- degrees zero-padded to 3 digits per survey convention
+    ("163-59-30", "009-15-30", "163°59'30\""). The padding is cosmetic only:
+    "9-15-30" parses identically to "009-15-30"."""
     s = (raw or "").strip()
     if not s:
         raise ValueError("empty angle value")
@@ -93,11 +96,11 @@ def parse_angle_value(raw: str) -> float:
     cleaned = body.translate(_DMS_JUNK).replace("-", " ")
     parts = cleaned.split()
     if not (1 <= len(parts) <= 3):
-        raise ValueError(f"angle value '{raw}' is not a decimal degree or a D-M-S string (deg[-min[-sec]])")
+        raise ValueError(f"angle value '{raw}' is not a decimal degree or a DDD-MM-SS string (deg[-min[-sec]])")
     try:
         nums = [float(p) for p in parts]
     except ValueError:
-        raise ValueError(f"angle value '{raw}' is not a decimal degree or a D-M-S string (deg[-min[-sec]])")
+        raise ValueError(f"angle value '{raw}' is not a decimal degree or a DDD-MM-SS string (deg[-min[-sec]])")
     deg, minutes, seconds = (nums + [0.0, 0.0])[:3]
     value = deg + minutes / 60.0 + seconds / 3600.0
     return -value if negative else value

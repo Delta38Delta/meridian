@@ -97,6 +97,50 @@ def test_adjust_insufficient_observations_reported_not_crashed():
     assert body["result"]["is_valid"] is False
 
 
+def test_adjust_uses_project_default_std_dev_when_observation_blank():
+    net = {
+        "points": [
+            {"id": "A", "easting": 0, "northing": 0, "kind": "fixed"},
+            {"id": "B", "easting": 1000, "northing": 0, "kind": "fixed"},
+            {"id": "P", "easting": 500, "northing": 300, "kind": "free"},
+        ],
+        "observations": [
+            {"id": "d1", "obs_type": "distance", "from_point": "A", "to_point": "P", "value": 583.1},
+            {"id": "d2", "obs_type": "distance", "from_point": "B", "to_point": "P", "value": 583.1},
+        ],
+    }
+    resp = client.post(
+        "/api/adjust",
+        json={
+            "network": net,
+            "project": {"default_distance_std_dev_constant": 0.01, "name": "Test Project"},
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["result"]["status"] == "converged"
+    assert "Project: Test Project" in body["report"]
+
+
+def test_adjust_reports_missing_std_dev_with_no_project_default():
+    net = {
+        "points": [
+            {"id": "A", "easting": 0, "northing": 0, "kind": "fixed"},
+            {"id": "B", "easting": 1000, "northing": 0, "kind": "fixed"},
+            {"id": "P", "easting": 500, "northing": 300, "kind": "free"},
+        ],
+        "observations": [
+            {"id": "d1", "obs_type": "distance", "from_point": "A", "to_point": "P", "value": 583.1},
+            {"id": "d2", "obs_type": "distance", "from_point": "B", "to_point": "P", "value": 583.1},
+        ],
+    }
+    resp = client.post("/api/adjust", json={"network": net})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["result"]["status"] == "missing_std_dev"
+    assert body["result"]["is_valid"] is False
+
+
 def test_points_only_csv_then_observations_added_separately_then_adjusted():
     # The real-world workflow this import endpoint exists for: a plain
     # coordinate file (PNEZD, no measurements in it) imported on its own,

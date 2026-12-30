@@ -11,6 +11,7 @@ from __future__ import annotations
 from .adjustment import AdjustmentResult, AdjustmentStatus
 from .leveling import LevelAdjustmentResult, LevelAdjustmentStatus, LevelNetwork
 from .model import Network, ObservationType, PointKind
+from .project import AngularDisplayUnit, format_dms
 
 _OBS_LABEL = {
     ObservationType.DISTANCE: "Distance",
@@ -25,13 +26,34 @@ def _fmt(x, digits=4):
     return f"{x:.{digits}f}"
 
 
-def generate_report(network: Network, result: AdjustmentResult, title: str = "Survey Network Adjustment Report") -> str:
+def _fmt_obs_value(
+    value: float, obs_type: ObservationType, angular_display_unit: AngularDisplayUnit, digits: int = 5
+) -> str:
+    """DISTANCE is always decimal (it's a linear value, not an angle).
+    AZIMUTH/ANGLE values (and residuals -- same unit) are rendered in
+    DDD-MM-SS when the project's angular_display_unit says so; decimal
+    degrees otherwise. This is display formatting only -- the adjustment
+    itself always works in radians regardless of this setting."""
+    if obs_type != ObservationType.DISTANCE and angular_display_unit == AngularDisplayUnit.DMS:
+        return format_dms(value)
+    return f"{value:.{digits}f}"
+
+
+def generate_report(
+    network: Network,
+    result: AdjustmentResult,
+    title: str = "Survey Network Adjustment Report",
+    project_name: str = "",
+    angular_display_unit: AngularDisplayUnit = AngularDisplayUnit.DECIMAL_DEGREES,
+) -> str:
     lines: list[str] = []
     w = lines.append
 
     w("=" * len(title))
     w(title)
     w("=" * len(title))
+    if project_name:
+        w(f"Project: {project_name}")
     w("")
     w(f"Status: {result.status.value}")
     w(f"Message: {result.message}")
@@ -56,10 +78,12 @@ def generate_report(network: Network, result: AdjustmentResult, title: str = "Su
     w(f"{'id':<15}{'type':<15}{'from':<8}{'to':<8}{'at':<8}{'value':>14}{'std dev':>12}  unit")
     for o in network.observations:
         unit = "m" if o.obs_type == ObservationType.DISTANCE else o.std_dev_unit.value
+        value_str = _fmt_obs_value(o.value, o.obs_type, angular_display_unit)
+        std_dev_str = f"{o.std_dev:.4f}" if o.std_dev is not None else "(default)"
         suffix = "  [DISABLED -- excluded from adjustment]" if not o.enabled else ""
         w(
             f"{o.id:<15}{_OBS_LABEL[o.obs_type]:<15}{o.from_point:<8}{o.to_point:<8}"
-            f"{(o.at_point or ''):<8}{o.value:>14.5f}{o.std_dev:>12.4f}  {unit}{suffix}"
+            f"{(o.at_point or ''):<8}{value_str:>14}{std_dev_str:>12}  {unit}{suffix}"
         )
     w("")
 
@@ -139,18 +163,21 @@ def generate_report(network: Network, result: AdjustmentResult, title: str = "Su
     w("-- Adjusted observations and residuals --")
     w(f"{'id':<15}{'type':<15}{'observed':>14}{'computed':>14}{'residual':>12}{'std.resid':>12}  flag")
     for obr in result.observations:
+        observed_str = _fmt_obs_value(obr.observed_value, obr.obs_type, angular_display_unit)
+        computed_str = _fmt_obs_value(obr.computed_value, obr.obs_type, angular_display_unit)
+        residual_str = _fmt_obs_value(obr.residual, obr.obs_type, angular_display_unit)
         if not obr.enabled:
             w(
-                f"{obr.id:<15}{_OBS_LABEL[obr.obs_type]:<15}{obr.observed_value:>14.5f}"
-                f"{obr.computed_value:>14.5f}{obr.residual:>12.5f}{'n/a':>12}  DISABLED (not used)"
+                f"{obr.id:<15}{_OBS_LABEL[obr.obs_type]:<15}{observed_str:>14}"
+                f"{computed_str:>14}{residual_str:>12}{'n/a':>12}  DISABLED (not used)"
             )
             continue
         sr = obr.standardized_residual
         std_val = _fmt(sr.standardized_value, 2) if sr else "n/a"
         flag = "FLAGGED" if (sr and sr.flagged) else ""
         w(
-            f"{obr.id:<15}{_OBS_LABEL[obr.obs_type]:<15}{obr.observed_value:>14.5f}"
-            f"{obr.computed_value:>14.5f}{obr.residual:>12.5f}{std_val:>12}  {flag}"
+            f"{obr.id:<15}{_OBS_LABEL[obr.obs_type]:<15}{observed_str:>14}"
+            f"{computed_str:>14}{residual_str:>12}{std_val:>12}  {flag}"
         )
     w("")
 
@@ -189,7 +216,10 @@ def generate_report(network: Network, result: AdjustmentResult, title: str = "Su
 
 
 def generate_level_report(
-    network: LevelNetwork, result: LevelAdjustmentResult, title: str = "Leveling Network Adjustment Report"
+    network: LevelNetwork,
+    result: LevelAdjustmentResult,
+    title: str = "Leveling Network Adjustment Report",
+    project_name: str = "",
 ) -> str:
     """Report for the separate 1D differential-leveling adjustment
     (engine/leveling.py) -- same traceability intent as generate_report
@@ -202,6 +232,8 @@ def generate_level_report(
     w("=" * len(title))
     w(title)
     w("=" * len(title))
+    if project_name:
+        w(f"Project: {project_name}")
     w("")
     w(f"Status: {result.status.value}")
     w(f"Message: {result.message}")

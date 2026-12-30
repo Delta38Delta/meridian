@@ -58,6 +58,14 @@ def test_non_positive_std_dev_rejected():
         parse_observations_csv(bad)
 
 
+def test_blank_std_dev_parses_to_none_for_project_default_fallback():
+    csv_text = "id,obs_type,from_point,to_point,at_point,value,std_dev,std_dev_unit,note\n" \
+               "d1,distance,A,P,,50.0,,,\n"
+    obs, errors = parse_observations_csv(csv_text)
+    assert errors == []
+    assert obs[0].std_dev is None
+
+
 def test_network_without_fixed_point_rejected():
     points, _ = parse_points_csv("id,easting,northing,kind,description\nA,0,0,free,\nP,1,1,free,\n")
     obs, _ = parse_observations_csv(

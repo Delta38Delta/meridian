@@ -29,6 +29,7 @@ from engine.io_csv import (
 )
 from engine.leveling import LevelAdjustmentEngine, LevelObservation
 from engine.model import AngleUnit, Network, Observation, ObservationType, Point, PointKind
+from engine.project import AngularDisplayUnit, LinearUnit, ProjectSettings
 from engine.report import generate_level_report, generate_report
 from engine.traverse import compute_loop_closure, expand_traverse
 from .schemas import (
@@ -37,6 +38,7 @@ from .schemas import (
     LevelAdjustRequest,
     LevelCsvImportRequest,
     NetworkIn,
+    ProjectSettingsIn,
     TraverseRequest,
 )
 
@@ -148,6 +150,22 @@ def _network_from_schema(net_in: NetworkIn) -> Network:
         raise HTTPException(status_code=422, detail={"errors": exc.errors}) from exc
 
 
+def _project_settings_from_schema(
+    project_in: ProjectSettingsIn, confidence_level: float = 0.95, chi_square_significance: float = 0.95
+) -> ProjectSettings:
+    return ProjectSettings(
+        name=project_in.name,
+        linear_unit=LinearUnit(project_in.linear_unit),
+        angular_display_unit=AngularDisplayUnit(project_in.angular_display_unit),
+        confidence_level=confidence_level,
+        chi_square_significance=chi_square_significance,
+        default_distance_std_dev_constant=project_in.default_distance_std_dev_constant,
+        default_distance_std_dev_ppm=project_in.default_distance_std_dev_ppm,
+        default_angle_std_dev_arcsec=project_in.default_angle_std_dev_arcsec,
+        default_azimuth_std_dev_arcsec=project_in.default_azimuth_std_dev_arcsec,
+    )
+
+
 @app.get("/api/health")
 def health() -> dict:
     return {"status": "ok"}
@@ -179,15 +197,22 @@ def import_csv(req: CsvImportRequest) -> dict:
 @app.post("/api/adjust")
 def adjust(req: AdjustRequest) -> dict:
     network = _network_from_schema(req.network)
+    project_settings = _project_settings_from_schema(
+        req.project, req.options.confidence_level, req.options.chi_square_significance
+    )
     engine = AdjustmentEngine(
         network,
         coord_tol=req.options.coord_tol,
         max_iterations=req.options.max_iterations,
-        confidence_level=req.options.confidence_level,
+        project_settings=project_settings,
         standardized_residual_flag_threshold=req.options.standardized_residual_flag_threshold,
     )
     result = engine.run()
-    report_text = generate_report(network, result)
+    report_text = generate_report(
+        network, result,
+        project_name=project_settings.name,
+        angular_display_unit=project_settings.angular_display_unit,
+    )
     return {"result": to_jsonable(result), "report": report_text}
 
 
@@ -258,7 +283,7 @@ def level_adjust(req: LevelAdjustRequest) -> dict:
 
     engine = LevelAdjustmentEngine(network)
     result = engine.run()
-    report_text = generate_level_report(network, result)
+    report_text = generate_level_report(network, result, project_name=req.project.name)
     return {"result": to_jsonable(result), "report": report_text}
 
 

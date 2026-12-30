@@ -48,6 +48,12 @@ def test_parse_angle_value_dms_variants():
     assert parse_angle_value("163°59'30\"") == pytest.approx(expected)
 
 
+def test_parse_angle_value_ddd_mm_ss_zero_padded_degrees():
+    expected = 9 + 15 / 60 + 30 / 3600
+    assert parse_angle_value("009-15-30") == pytest.approx(expected)
+    assert parse_angle_value("9-15-30") == pytest.approx(expected)
+
+
 def test_expand_traverse_loop_creates_free_points_and_chain_observations():
     new_points, new_obs, errors = expand_traverse(LOOP_EXISTING, LOOP_CSV)
     assert errors == []

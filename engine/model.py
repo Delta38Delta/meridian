@@ -122,6 +122,12 @@ class Observation:
       foresight. value in decimal degrees [0,360); std_dev in arc-seconds
       or decimal degrees.
 
+    `std_dev=None` means "use the project's default a priori error model
+    for this observation type" (see engine/project.py ProjectSettings and
+    AdjustmentEngine._effective_std_dev) -- resolved at adjustment time,
+    not here; an observation with no explicit std_dev and no matching
+    project default configured is a reported error, never a silent guess.
+
     An explicit `id` lets the UI and report reference a specific row
     unambiguously (e.g. when flagging a residual), independent of
     display order.
@@ -132,7 +138,7 @@ class Observation:
     from_point: str
     to_point: str
     value: float
-    std_dev: float
+    std_dev: Optional[float]
     at_point: Optional[str] = None       # Required for ANGLE only (foresight).
     std_dev_unit: AngleUnit = AngleUnit.SECONDS
     note: str = ""
@@ -140,7 +146,7 @@ class Observation:
                                           # without deleting it (data, weights, etc. are kept).
 
     def __post_init__(self) -> None:
-        if self.std_dev <= 0:
+        if self.std_dev is not None and self.std_dev <= 0:
             raise ValueError(
                 f"Observation {self.id}: std_dev must be > 0 (got {self.std_dev}); "
                 "a non-positive standard deviation is not a valid weight."
@@ -149,9 +155,16 @@ class Observation:
             raise ValueError(f"Observation {self.id}: ANGLE observations require at_point (foresight)")
 
     def std_dev_radians(self) -> float:
-        """Standard deviation converted to radians, for AZIMUTH/ANGLE observations."""
+        """Standard deviation converted to radians, for AZIMUTH/ANGLE observations.
+        Requires std_dev to already be resolved (not None) -- see this
+        class's docstring and AdjustmentEngine._effective_std_dev."""
         if self.obs_type == ObservationType.DISTANCE:
             raise ValueError("std_dev_radians() is not defined for DISTANCE observations")
+        if self.std_dev is None:
+            raise ValueError(
+                f"Observation {self.id}: std_dev_radians() called with no std_dev set -- "
+                "resolve the project default first (AdjustmentEngine._effective_std_dev)"
+            )
         if self.std_dev_unit == AngleUnit.SECONDS:
             return (self.std_dev / 3600.0) * (3.141592653589793 / 180.0)
         return self.std_dev * (3.141592653589793 / 180.0)

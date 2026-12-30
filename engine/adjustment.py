@@ -56,7 +56,8 @@ from .diagnostics import (
     check_rank,
     check_redundancy,
 )
-from .model import Network, Observation, ObservationType, Point, PointKind
+from .model import AngleUnit, Network, Observation, ObservationType, Point, PointKind
+from .project import ProjectSettings
 from .stats import (
     ChiSquareTestResult,
     ErrorEllipse,
@@ -80,6 +81,7 @@ class AdjustmentStatus(str, Enum):
     DISCONNECTED_NETWORK = "disconnected_network"
     RANK_DEFICIENT = "rank_deficient"
     NO_FREE_POINTS = "no_free_points"
+    MISSING_STD_DEV = "missing_std_dev"
 
 
 @dataclass
@@ -138,16 +140,62 @@ class AdjustmentEngine:
         network: Network,
         coord_tol: float = COORD_TOL_DEFAULT,
         max_iterations: int = MAX_ITERATIONS_DEFAULT,
-        confidence_level: float = 0.95,
+        project_settings: ProjectSettings | None = None,
         rank_rel_tol: float = RANK_REL_TOL_DEFAULT,
         standardized_residual_flag_threshold: float = 3.0,
     ) -> None:
         self.network = network
         self.coord_tol = coord_tol
         self.max_iterations = max_iterations
-        self.confidence_level = confidence_level
+        self.project_settings = project_settings or ProjectSettings()
         self.rank_rel_tol = rank_rel_tol
         self.flag_threshold = standardized_residual_flag_threshold
+
+    def _effective_std_dev(self, obs: Observation) -> tuple[float, AngleUnit]:
+        """obs.std_dev if given, else the project's default a priori error
+        model for this observation type (see engine/project.py). Raises
+        ValueError (caught by `run()` into a clean MISSING_STD_DEV result,
+        never a crash) if std_dev is blank and no matching default is
+        configured."""
+        if obs.std_dev is not None:
+            return obs.std_dev, obs.std_dev_unit
+        s = self.project_settings
+        if obs.obs_type == ObservationType.DISTANCE:
+            constant = s.default_distance_std_dev_constant
+            ppm = s.default_distance_std_dev_ppm
+            if constant is None and ppm is None:
+                raise ValueError(
+                    f"Observation {obs.id}: no std_dev given, and the project has no default "
+                    "distance error model configured (set one on the project start page)"
+                )
+            sd = (constant or 0.0) + (ppm or 0.0) * 1e-6 * obs.value
+            if sd <= 0:
+                raise ValueError(
+                    f"Observation {obs.id}: the project's default distance error model resolves "
+                    f"to a non-positive std_dev ({sd}) for this observation's value"
+                )
+            return sd, AngleUnit.DEGREES  # unit is irrelevant for DISTANCE; kept for signature symmetry
+        if obs.obs_type == ObservationType.AZIMUTH:
+            sd = s.default_azimuth_std_dev_arcsec
+            if sd is None:
+                raise ValueError(
+                    f"Observation {obs.id}: no std_dev given, and the project has no default "
+                    "azimuth precision configured (set one on the project start page)"
+                )
+            return sd, AngleUnit.SECONDS
+        sd = s.default_angle_std_dev_arcsec
+        if sd is None:
+            raise ValueError(
+                f"Observation {obs.id}: no std_dev given, and the project has no default "
+                "angle precision configured (set one on the project start page)"
+            )
+        return sd, AngleUnit.SECONDS
+
+    @staticmethod
+    def _to_radians(value: float, unit: AngleUnit) -> float:
+        if unit == AngleUnit.SECONDS:
+            return np.deg2rad(value / 3600.0)
+        return np.deg2rad(value)
 
     # -- public API ---------------------------------------------------
 
@@ -166,6 +214,23 @@ class AdjustmentEngine:
         # runs against.
         active_obs = [o for o in self.network.observations if o.enabled]
         active_network = Network(points=self.network.points, observations=active_obs)
+
+        std_dev_errors: list[str] = []
+        for obs in active_obs:
+            try:
+                self._effective_std_dev(obs)
+            except ValueError as exc:
+                std_dev_errors.append(str(exc))
+        if std_dev_errors:
+            return AdjustmentResult(
+                status=AdjustmentStatus.MISSING_STD_DEV,
+                message=(
+                    "Cannot run adjustment -- missing standard deviation with no usable project "
+                    "default:\n- " + "\n- ".join(std_dev_errors)
+                ),
+                is_valid=False,
+                iterations=0,
+            )
 
         if not unknown_ids:
             return AdjustmentResult(
@@ -290,7 +355,7 @@ class AdjustmentEngine:
 
         dof = redundancy.degrees_of_freedom
         var_factor = variance_factor(wss, dof)
-        chi2 = global_chi_square_test(wss, dof)
+        chi2 = global_chi_square_test(wss, dof, alpha=1.0 - self.project_settings.chi_square_significance)
 
         # Residuals in original (unweighted) observation units: v = b - A dx_total = misclosure
         # at convergence is ~0 by construction of the loop only if we recompute at final coords;
@@ -348,7 +413,8 @@ class AdjustmentEngine:
                 misclosure[row] = obs.value - res.value
                 self._place(jacobian, row, index_of, obs.from_point, res.d_wrt_from_e, res.d_wrt_from_n)
                 self._place(jacobian, row, index_of, obs.to_point, res.d_wrt_to_e, res.d_wrt_to_n)
-                weights[row] = 1.0 / (obs.std_dev ** 2)
+                sd, _ = self._effective_std_dev(obs)
+                weights[row] = 1.0 / (sd ** 2)
 
             elif obs.obs_type == ObservationType.AZIMUTH:
                 e1, n1 = coords[obs.from_point]
@@ -358,7 +424,8 @@ class AdjustmentEngine:
                 misclosure[row] = geometry.wrap_pm_pi(obs_rad - res.value)
                 self._place(jacobian, row, index_of, obs.from_point, res.d_wrt_from_e, res.d_wrt_from_n)
                 self._place(jacobian, row, index_of, obs.to_point, res.d_wrt_to_e, res.d_wrt_to_n)
-                sd_rad = obs.std_dev_radians()
+                sd, unit = self._effective_std_dev(obs)
+                sd_rad = self._to_radians(sd, unit)
                 weights[row] = 1.0 / (sd_rad ** 2)
 
             elif obs.obs_type == ObservationType.ANGLE:
@@ -371,7 +438,8 @@ class AdjustmentEngine:
                 self._place(jacobian, row, index_of, obs.from_point, res.d_wrt_station_e, res.d_wrt_station_n)
                 self._place(jacobian, row, index_of, obs.to_point, res.d_wrt_backsight_e, res.d_wrt_backsight_n)
                 self._place(jacobian, row, index_of, obs.at_point, res.d_wrt_foresight_e, res.d_wrt_foresight_n)
-                sd_rad = obs.std_dev_radians()
+                sd, unit = self._effective_std_dev(obs)
+                sd_rad = self._to_radians(sd, unit)
                 weights[row] = 1.0 / (sd_rad ** 2)
 
             else:  # pragma: no cover - exhaustive enum
@@ -431,7 +499,7 @@ class AdjustmentEngine:
             else:
                 std_e = std_n = None
             dof = var_factor.degrees_of_freedom
-            ellipse = error_ellipse(block, sigma0_sq, dof, self.confidence_level)
+            ellipse = error_ellipse(block, sigma0_sq, dof, self.project_settings.confidence_level)
             out[pid] = PointResult(
                 id=pid, kind=point.kind,
                 easting=e_adj, northing=n_adj,

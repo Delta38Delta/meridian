@@ -67,10 +67,16 @@ what is explicitly out of scope and why.
     unknown is introduced, which is the standard formulation for
     coordinate-based (as opposed to traverse-bearing-based) angle
     adjustment.
-* Every observation standard deviation must be supplied and must be
-  strictly positive. There is no default/assumed precision anywhere in
-  the engine: a missing or non-positive `std_dev` is a validation error,
-  not a silently-applied guess.
+* An observation's `std_dev` is `Optional[float]`: either an explicit,
+  strictly positive number (an explicit `0` or negative value is still
+  a validation error, exactly as before), or `None`/blank, meaning "use
+  the project's default instrument a priori error model for this
+  observation type" (§4) — resolved fresh at adjustment time, per
+  observation, never stored back onto the `Observation` itself. This is
+  the one deliberate exception to "nothing is auto-corrected": a blank
+  `std_dev` with no matching project default configured is still never
+  silently guessed at — it is reported as a clean `MISSING_STD_DEV`
+  result (§6, step 0), not a crash and not an invented number.
 
 ## 3. Observation equations and partial derivatives
 
@@ -136,7 +142,18 @@ them is a classic source of bugs:
 ## 4. Weighting model
 
 Each observation is weighted by `w = 1 / std_dev²`, with `std_dev`
-converted to radians for azimuth/angle observations. **Observations are
+converted to radians for azimuth/angle observations. `std_dev` here is
+the observation's own value if set, or else `AdjustmentEngine`'s
+*effective* std_dev (`_effective_std_dev()`): the matching per-project
+default from `ProjectSettings` (distance = `constant + ppm * 1e-6 *
+value`; angle/azimuth = a flat arcsec figure), resolved fresh for every
+observation on every call — an explicit `std_dev` on the observation
+itself always takes precedence and is never overridden. If an
+observation's `std_dev` is blank and no matching project default is
+configured (or a resolved distance default would be non-positive),
+`run()` reports a clean `AdjustmentStatus.MISSING_STD_DEV` result
+listing every offending observation id, before any other diagnostic or
+solve attempt — see §6, step 0. **Observations are
 assumed statistically independent — the weight matrix is diagonal.**
 There is no modeling of correlation between observations (e.g. between
 two angles read from the same instrument setup) in v1. If your
@@ -181,6 +198,14 @@ numbers are presented as if they were a valid adjustment.
 
 Checked, in this order, every run:
 
+0. **Missing std_dev with no project default**: before anything else,
+   every active observation's effective std_dev is resolved (§4). Any
+   that can't be — blank with no matching `ProjectSettings` default, or
+   a non-positive resolved distance default — stops the run
+   (`AdjustmentStatus.MISSING_STD_DEV`), naming every offending
+   observation. This runs even before the redundancy check below,
+   since degrees of freedom are meaningless if some observations can't
+   even be weighted.
 1. **Insufficient observations**: `degrees_of_freedom =
    n_observations − n_unknowns`. If negative, the engine stops before
    attempting a solve (`AdjustmentStatus.INSUFFICIENT_OBSERVATIONS`).
@@ -259,8 +284,13 @@ convergence.
   `r > 0`.
 * **Global chi-square consistency test**: two-sided test of
   `H₀: σ₀² == 1` (i.e. the stated observation precisions are correct),
-  comparing `WSS` against the `χ²(r)` distribution at the chosen
-  confidence level. A statistic above the upper critical value suggests
+  comparing `WSS` against the `χ²(r)` distribution at
+  `alpha = 1 − chi_square_significance` (`ProjectSettings.chi_square_significance`,
+  independent of `confidence_level` below — Star*Net likewise keeps a
+  project's chi-square significance and confidence level as two
+  separate numbers; conflating them was a bug in an earlier version of
+  this engine, fixed when `ProjectSettings` was introduced). A statistic
+  above the upper critical value suggests
   the data disagrees with the stated precisions by more than chance
   (blunder, or optimistic std devs); below the lower critical value
   suggests the stated std devs are pessimistic. **Only meaningful when
@@ -307,7 +337,12 @@ convergence.
 * Never invents a constraint to force a rank-deficient network to solve.
 * Never auto-removes, auto-downweights, or otherwise silently alters an
   observation based on its residual. Flagging is purely informational.
-* Never defaults a missing or non-positive standard deviation.
+* Never invents a standard deviation out of thin air: a blank `std_dev`
+  only ever resolves to an *explicitly configured* `ProjectSettings`
+  default (§2, §4), never a hardcoded guess, and reports
+  `MISSING_STD_DEV` rather than silently proceeding when no matching
+  default exists. An explicit non-positive standard deviation is still
+  always rejected outright, never defaulted.
 * Reports every diagnostic failure (insufficient observations,
   disconnection, rank deficiency, non-convergence) with enough detail
   (which points, which deficiency count) to act on, not just a generic
