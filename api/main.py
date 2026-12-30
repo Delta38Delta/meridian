@@ -9,6 +9,8 @@ input" principle).
 
 from __future__ import annotations
 
+import base64
+import binascii
 import dataclasses
 import enum
 import pathlib
@@ -17,6 +19,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from engine.adjustment import AdjustmentEngine
@@ -27,6 +30,7 @@ from engine.io_csv import (
     merge_import,
     merge_level_import,
 )
+from engine.io_xlsx import WorkbookCsv, read_workbook
 from engine.leveling import LevelAdjustmentEngine, LevelObservation
 from engine.model import AngleUnit, Network, Observation, ObservationType, Point, PointKind
 from engine.project import AngularDisplayUnit, LinearUnit, ProjectSettings
@@ -74,6 +78,7 @@ def _resource_root() -> pathlib.Path:
 
 
 EXAMPLES_DIR = _resource_root() / "examples"
+TEMPLATE_PATH = EXAMPLES_DIR / "meridian_template.xlsx"
 
 
 def to_jsonable(obj: Any) -> Any:
@@ -185,23 +190,42 @@ def import_csv(req: CsvImportRequest) -> dict:
     observations to adjust it against can be added separately, by hand or
     via a later import. observations.csv may also mix in delta_z rows,
     which come back as new_level_observations instead -- see
-    engine/io_csv.py merge_import()."""
+    engine/io_csv.py merge_import(). workbook_base64 is an .xlsx holding both
+    as sheets, read through the same checks (engine/io_xlsx.py)."""
+    workbook: WorkbookCsv | None = None
     try:
+        points_csv, observations_csv = req.points_csv, req.observations_csv
+        if req.workbook_base64:
+            if points_csv.strip() or observations_csv.strip():
+                raise NetworkValidationError(["Import either an Excel workbook or CSV files, not both at once."])
+            try:
+                data = base64.b64decode(req.workbook_base64, validate=True)
+            except binascii.Error as exc:
+                raise NetworkValidationError(["The workbook did not arrive intact. Try again."]) from exc
+            workbook = read_workbook(data)
+            points_csv, observations_csv = workbook.points_csv, workbook.observations_csv
         existing_points = _points_from_schema(req.existing_points)
         existing_observations = _observations_from_schema(req.existing_observations)
         existing_level_observations = _level_observations_from_schema(req.existing_level_observations)
         new_points, new_observations, new_level_observations, _ = merge_import(
-            existing_points, existing_observations, req.points_csv, req.observations_csv,
+            existing_points, existing_observations, points_csv, observations_csv,
             existing_level_observations,
         )
     except NetworkValidationError as exc:
-        raise HTTPException(status_code=422, detail={"errors": exc.errors}) from exc
+        errors = workbook.in_sheet_terms(exc.errors) if workbook else exc.errors
+        raise HTTPException(status_code=422, detail={"errors": errors}) from exc
 
     return {
         "new_points": [to_jsonable(p) for p in new_points],
         "new_observations": [to_jsonable(o) for o in new_observations],
         "new_level_observations": [to_jsonable(o) for o in new_level_observations],
+        "ignored_sheets": workbook.ignored_sheets if workbook else [],
     }
+
+
+@app.get("/api/template")
+def excel_template() -> FileResponse:
+    return FileResponse(TEMPLATE_PATH, filename=TEMPLATE_PATH.name)
 
 
 @app.post("/api/adjust")

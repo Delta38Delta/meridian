@@ -49,6 +49,21 @@ body {
 }
 .layout[hidden] { display: none; }
 
+.steps { max-width: 1200px; margin: 0 auto; padding: 16px 20px 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.steps button { font: inherit; font-size: 0.85rem; padding: 6px 14px; border: 1px solid var(--border); border-radius: 999px; background: #fff; color: var(--navy); cursor: pointer; }
+.steps button[aria-current] { background: var(--navy); border-color: var(--navy); color: #fff; }
+
+.import-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.import-choice { border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+#importPanel .import-choice h3, .import-choice .hint { margin: 0; }
+.import-notice { color: var(--teal); font-weight: 600; font-size: 0.9rem; }
+.import-notice:empty { display: none; }
+#importPanel details { border-top: 1px solid var(--border); margin-top: 16px; padding-top: 12px; }
+#importPanel summary { cursor: pointer; color: var(--navy); font-weight: 600; font-size: 0.9rem; }
+.column-guide { border-collapse: collapse; font-size: 0.85rem; margin-top: 10px; }
+.column-guide th, .column-guide td { text-align: left; vertical-align: top; font-weight: 400; padding: 5px 14px 5px 0; border-bottom: 1px solid var(--border); }
+.screen-nav { justify-content: space-between; border-top: 1px solid var(--border); margin-top: 16px; padding-top: 16px; }
+
 .panel {
   background: var(--panel);
   border: 1px solid var(--border);

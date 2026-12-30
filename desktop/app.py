@@ -8,6 +8,7 @@ frozen Mac app (see desktop/meridian.spec) -- normal development still uses
 
 from __future__ import annotations
 
+import shutil
 import socket
 import threading
 import time
@@ -15,6 +16,7 @@ import time
 import uvicorn
 import webview
 
+from api.main import TEMPLATE_PATH
 from api.main import app as fastapi_app
 
 
@@ -93,6 +95,15 @@ class Api:
         path = result if isinstance(result, str) else result[0]
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
+        return True
+
+    def save_template(self) -> bool:
+        result = webview.windows[0].create_file_dialog(
+            webview.FileDialog.SAVE, save_filename=TEMPLATE_PATH.name
+        )
+        if not result:
+            return False
+        shutil.copyfile(TEMPLATE_PATH, result if isinstance(result, str) else result[0])
         return True
 
 

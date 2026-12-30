@@ -78,6 +78,7 @@ import csv
 import io
 from dataclasses import dataclass, field, replace
 
+from .angles import parse_angle_value
 from .leveling import LevelNetwork, LevelObservation
 from .model import AngleUnit, Network, Observation, ObservationType, Point, PointKind
 
@@ -89,6 +90,10 @@ OBSERVATIONS_FIELDS = [
     "id", "obs_type", "from_point", "to_point", "at_point", "value", "std_dev", "std_dev_unit", "note", "enabled",
 ]
 LEVEL_OBSERVATIONS_FIELDS = ["id", "from_point", "to_point", "value", "std_dev", "note", "enabled"]
+
+# Optional column carrying each row's real line/sheet row number, for text
+# built by this program (engine/io_xlsx.py, _split_observations_by_kind).
+ROW_NUMBER_COLUMN = "__row__"
 
 _TRUE_VALUES = {"true", "1", "yes", "y"}
 _FALSE_VALUES = {"false", "0", "no", "n"}
@@ -136,6 +141,11 @@ def _case_insensitive_reader(text: str) -> csv.DictReader:
     return reader
 
 
+def _numbered(reader: csv.DictReader):
+    for line_no, row in enumerate(reader, start=2):  # header is line 1
+        yield int(row.get(ROW_NUMBER_COLUMN) or line_no), row
+
+
 def parse_points_csv(text: str) -> tuple[list[Point], list[str]]:
     errors: list[str] = []
     points: list[Point] = []
@@ -146,7 +156,7 @@ def parse_points_csv(text: str) -> tuple[list[Point], list[str]]:
         raise NetworkValidationError([f"points.csv is missing required column(s): {missing}"])
     has_elevation_col = "elevation" in (reader.fieldnames or [])
 
-    for line_no, row in enumerate(reader, start=2):  # header is line 1
+    for line_no, row in _numbered(reader):
         pid = _get(row, "id")
         if not pid:
             errors.append(f"points.csv line {line_no}: empty id")
@@ -279,7 +289,7 @@ def parse_observations_csv(text: str) -> tuple[list[Observation], list[str]]:
     if missing:
         raise NetworkValidationError([f"observations.csv is missing required column(s): {missing}"])
 
-    for line_no, row in enumerate(reader, start=2):
+    for line_no, row in _numbered(reader):
         oid = _get(row, "id")
         if not oid:
             errors.append(f"observations.csv line {line_no}: empty id")
@@ -309,10 +319,14 @@ def parse_observations_csv(text: str) -> tuple[list[Observation], list[str]]:
             errors.append(f"observations.csv line {line_no} ({oid}): angle observations require at_point")
             continue
 
+        is_distance = obs_type == ObservationType.DISTANCE
         try:
-            value = float(_get(row, "value"))
+            value = float(_get(row, "value")) if is_distance else parse_angle_value(_get(row, "value"))
         except ValueError:
-            errors.append(f"observations.csv line {line_no} ({oid}): value is not a number")
+            errors.append(
+                f"observations.csv line {line_no} ({oid}): value is not "
+                + ("a number" if is_distance else "an angle (use DDD-MM-SS or decimal degrees)")
+            )
             continue
         std_dev_raw = _get(row, "std_dev")
         std_dev: float | None = None
@@ -371,7 +385,7 @@ def parse_level_observations_csv(text: str) -> tuple[list[LevelObservation], lis
     if missing:
         raise NetworkValidationError([f"level_observations.csv is missing required column(s): {missing}"])
 
-    for line_no, row in enumerate(reader, start=2):
+    for line_no, row in _numbered(reader):
         oid = _get(row, "id")
         if not oid:
             errors.append(f"level_observations.csv line {line_no}: empty id")
@@ -513,7 +527,8 @@ def _split_observations_by_kind(text: str) -> tuple[str, str]:
 
     horizontal_rows: list[dict] = []
     level_rows: list[dict] = []
-    for row in reader:
+    for line_no, row in _numbered(reader):
+        row[ROW_NUMBER_COLUMN] = str(line_no)
         if _get(row, "obs_type").lower() == "delta_z":
             level_rows.append(row)
         else:
@@ -524,7 +539,8 @@ def _split_observations_by_kind(text: str) -> tuple[str, str]:
 
     def _to_csv(rows: list[dict]) -> str:
         buf = io.StringIO()
-        writer = csv.DictWriter(buf, fieldnames=fieldnames)
+        fields = [f for f in fieldnames if f != ROW_NUMBER_COLUMN] + [ROW_NUMBER_COLUMN]
+        writer = csv.DictWriter(buf, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
         return buf.getvalue()

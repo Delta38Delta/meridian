@@ -107,6 +107,7 @@ class CsvImportRequest(BaseModel):
     existing_level_observations: list[LevelObservationIn] = []
     points_csv: str = ""
     observations_csv: str = ""
+    workbook_base64: str = ""  # an .xlsx instead of the two CSVs, see engine/io_xlsx.py
 
 
 class TraverseRequest(BaseModel):

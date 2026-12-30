@@ -4,9 +4,9 @@
 
 // Single source of truth for the version shown in both the page <title>
 // and the topbar's "#appVersion" span below -- no templating/build step
-// here, so bump this AND desktop/meridian.spec's two "1.7.1" strings
+// here, so bump this AND desktop/meridian.spec's two "1.7.3" strings
 // together on every release (see "Build the Mac app" in README.md).
-const MERIDIAN_VERSION = "1.7.1";
+const MERIDIAN_VERSION = "1.7.3";
 document.title = `Meridian v${MERIDIAN_VERSION} \u2014 Survey Network Adjustment`;
 document.getElementById("appVersion").textContent = `v${MERIDIAN_VERSION}`;
 
@@ -31,7 +31,7 @@ const $ = (id) => document.getElementById(id);
 // ---------------------------------------------------------------------
 // Project settings (start page) -- set once, sent with every adjustment
 // run (2D and leveling). The inputs stay in the DOM across show/hide
-// (see showStartPage/showMainApp below), so there is no separate copy of
+// (see showScreen below), so there is no separate copy of
 // this in `state` to keep in sync -- it's read straight from the DOM.
 // ---------------------------------------------------------------------
 
@@ -64,10 +64,34 @@ function buildProjectPayload() {
   };
 }
 
-function showMainApp() {
-  $("startPageWrap").hidden = true;
-  $("mainApp").hidden = false;
-  $("editProjectBtn").hidden = false;
+// Three screens: settings -> import -> network. `settingsNext` is where the
+// settings screen's button leads: back to the network if that is where the
+// user came from, otherwise on to importing.
+const SCREENS = { settings: "startPageWrap", import: "importPage", network: "mainApp" };
+let screen = "settings";
+let settingsNext = "import";
+
+function showScreen(name) {
+  if (name === screen) return;
+  if (name === "settings") {
+    settingsNext = screen;
+    $("startContinueBtn").textContent = screen === "network" ? "← Back to network" : "Continue →";
+  }
+  if (screen === "settings") applySettings();
+  screen = name;
+  renderScreen();
+  window.scrollTo(0, 0);
+}
+
+function renderScreen() {
+  Object.entries(SCREENS).forEach(([name, id]) => { $(id).hidden = name !== screen; });
+  document.querySelectorAll(".steps button").forEach((b) => {
+    if (b.dataset.screen === screen) b.setAttribute("aria-current", "step");
+    else b.removeAttribute("aria-current");
+  });
+}
+
+function applySettings() {
   unitSwitch = null;
   $("unitNotice").hidden = true;
   renderUnitLabels();
@@ -191,14 +215,12 @@ $("projAngularUnit").addEventListener("change", renderUnitLabels);
 $("unitRelabelBtn").addEventListener("click", relabelLinearUnit);
 renderUnitLabels();
 
-function showStartPage() {
-  $("mainApp").hidden = true;
-  $("startPageWrap").hidden = false;
-}
-
-$("startContinueBtn").addEventListener("click", showMainApp);
-$("editProjectBtn").addEventListener("click", showStartPage);
-$("runPanelEditProjectLink").addEventListener("click", showStartPage);
+document.querySelectorAll(".steps button").forEach((b) => b.addEventListener("click", () => showScreen(b.dataset.screen)));
+$("startContinueBtn").addEventListener("click", () => showScreen(settingsNext));
+$("importBackBtn").addEventListener("click", () => showScreen("settings"));
+$("importContinueBtn").addEventListener("click", () => showScreen("network"));
+$("runPanelEditProjectLink").addEventListener("click", () => showScreen("settings"));
+renderScreen();
 
 // ---------------------------------------------------------------------
 // CSV import
@@ -213,7 +235,17 @@ function readFileAsText(file) {
   });
 }
 
-async function mergeImportCsv(pointsCsv, observationsCsv, sourceUnit = linearUnit()) {
+function readFileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.slice(reader.result.indexOf(",") + 1));
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+// files: { points_csv, observations_csv } or { workbook_base64 }
+async function mergeImport(files, sourceUnit = linearUnit()) {
   const resp = await fetch("/api/network/import", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -221,8 +253,7 @@ async function mergeImportCsv(pointsCsv, observationsCsv, sourceUnit = linearUni
       existing_points: existingPointsPayload(),
       existing_observations: existingObservationsPayload(),
       existing_level_observations: existingLevelObservationsPayload(),
-      points_csv: pointsCsv,
-      observations_csv: observationsCsv,
+      ...files,
     }),
   });
   const body = await resp.json();
@@ -236,6 +267,7 @@ async function mergeImportCsv(pointsCsv, observationsCsv, sourceUnit = linearUni
   body.new_observations.forEach((o) => state.observations.push(convertObs(withArcsecStdDev(o), sourceUnit, to)));
   body.new_level_observations.forEach((o) => state.levelObservations.push(convertLevelObs(o, sourceUnit, to)));
   showImportErrors([]);
+  showImportNotice(body);
   renderPointsTable();
   renderObsTables();
   renderLevelObsTable();
@@ -243,20 +275,63 @@ async function mergeImportCsv(pointsCsv, observationsCsv, sourceUnit = linearUni
   return true;
 }
 
+function showImportNotice(body) {
+  const skipped = body.ignored_sheets.length ? ` Sheets not imported: ${body.ignored_sheets.join(", ")}.` : "";
+  $("importNotice").textContent = addedText(body) + skipped;
+}
+
+function addedText(body) {
+  const parts = [
+    [body.new_points, "point", "points"],
+    [body.new_observations, "2D observation", "2D observations"],
+    [body.new_level_observations || [], "leveling row", "leveling rows"],
+  ].filter(([rows]) => rows.length).map(([rows, one, many]) => `${rows.length} ${rows.length === 1 ? one : many}`);
+  if (!parts.length) return "Nothing new: these points are already in your network.";
+  const last = parts.pop();
+  return `Added ${parts.length ? `${parts.join(", ")} and ` : ""}${last}.`;
+}
+
 function showImportErrors(errors) {
+  $("importNotice").textContent = "";
   $("importErrors").textContent = errors.length ? "Import failed:\n" + errors.map((e) => "  - " + e).join("\n") : "";
 }
 
+// One or the other: choosing a workbook clears the CSVs, and the reverse.
+$("workbookFile").addEventListener("change", (e) => {
+  if (e.target.files.length) { $("pointsFile").value = ""; $("obsFile").value = ""; }
+});
+["pointsFile", "obsFile"].forEach((id) => $(id).addEventListener("change", (e) => {
+  if (e.target.files.length) $("workbookFile").value = "";
+}));
+
+$("templateBtn").addEventListener("click", async () => {
+  // The Mac app's window can't download files; its bridge opens a Save dialog instead.
+  if (window.pywebview && window.pywebview.api && window.pywebview.api.save_template) {
+    await window.pywebview.api.save_template();
+    return;
+  }
+  const a = document.createElement("a");
+  a.href = "/api/template";
+  a.download = "meridian_template.xlsx";
+  a.click();
+});
+
 $("importBtn").addEventListener("click", async () => {
+  const wf = $("workbookFile").files[0];
+  if (wf) {
+    await mergeImport({ workbook_base64: await readFileAsBase64(wf) });
+    return;
+  }
   const pf = $("pointsFile").files[0];
   const of = $("obsFile").files[0];
   if (!pf && !of) {
-    showImportErrors(["Select a points CSV, an observations CSV, or both before importing."]);
+    showImportErrors(["Choose an Excel workbook, a points CSV or an observations CSV first."]);
     return;
   }
-  const pointsCsv = pf ? await readFileAsText(pf) : "";
-  const obsCsv = of ? await readFileAsText(of) : "";
-  await mergeImportCsv(pointsCsv, obsCsv);
+  await mergeImport({
+    points_csv: pf ? await readFileAsText(pf) : "",
+    observations_csv: of ? await readFileAsText(of) : "",
+  });
 });
 
 $("sampleBtn").addEventListener("click", async () => {
@@ -270,7 +345,7 @@ $("sampleBtn").addEventListener("click", async () => {
   // merging into an empty one reduces to a plain load.
   state.points = [];
   state.observations = [];
-  await mergeImportCsv(points_csv, observations_csv, "m"); // the sample files are in meters
+  await mergeImport({ points_csv, observations_csv }, "m"); // the sample files are in meters
 });
 
 $("clearBtn").addEventListener("click", () => {
@@ -283,6 +358,8 @@ $("clearBtn").addEventListener("click", () => {
   state.lastLevelReport = "";
   state.lastLevelFailure = null;
   showImportErrors([]);
+  showTraverseErrors([]);
+  $("traverseClosureResult").innerHTML = "";
   $("runErrors").textContent = "";
   $("resultsPanel").hidden = true;
   $("levelImportErrors").textContent = "";
@@ -335,6 +412,7 @@ function existingObservationsPayload() {
 }
 
 function showTraverseErrors(errors) {
+  $("traverseNotice").textContent = "";
   $("traverseErrors").textContent = errors.length ? "Traverse shorthand problem:\n" + errors.map((e) => "  - " + e).join("\n") : "";
 }
 
@@ -381,6 +459,7 @@ $("traverseAddBtn").addEventListener("click", async () => {
   if (!body) return;
   body.new_points.forEach((p) => state.points.push({ ...p }));
   body.new_observations.forEach((o) => state.observations.push(withArcsecStdDev(o)));
+  $("traverseNotice").textContent = addedText(body);
   renderPointsTable();
   renderObsTables();
   renderPlot();
@@ -480,7 +559,7 @@ function renderPointsTable() {
 }
 
 // Decimal degrees <-> "DDD-MM-SS.ss" (degrees zero-padded to 3 digits,
-// per survey convention). Mirrors engine/traverse.py's parse_angle_value()
+// per survey convention). Mirrors engine/angles.py's parse_angle_value()
 // and engine/project.py's format_dms() exactly -- see those for why.
 function parseAngleOrDecimal(raw) {
   let s = (raw ?? "").toString().trim();
@@ -490,7 +569,7 @@ function parseAngleOrDecimal(raw) {
   // desktop app uses), can silently turn a typed "-" into an en dash, em
   // dash, or true minus sign -- normalize all of these to a plain hyphen
   // first, so "234–11–34" parses exactly like "234-11-34" instead of
-  // failing as "not a valid angle" (mirrors engine/traverse.py's
+  // failing as "not a valid angle" (mirrors engine/angles.py's
   // parse_angle_value / _DASH_LOOKALIKES).
   s = s.replace(/[\u2010\u2011\u2012\u2013\u2014\u2212]/g, "-");
   const asNum = Number(s);
@@ -505,6 +584,9 @@ function parseAngleOrDecimal(raw) {
   const nums = parts.map(Number);
   if (nums.some((n) => Number.isNaN(n))) {
     throw new Error(`angle value '${raw}' is not a decimal degree or a DDD-MM-SS string (deg[-min[-sec]])`);
+  }
+  if (nums[1] >= 60 || nums[2] >= 60) {
+    throw new Error(`angle value '${raw}' has minutes or seconds of 60 or more`);
   }
   const value = (nums[0] || 0) + (nums[1] || 0) / 60 + (nums[2] || 0) / 3600;
   return negative ? -value : value;

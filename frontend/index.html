@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Meridian v1.7.1 &mdash; Survey Network Adjustment</title>
+  <title>Meridian v1.7.3 &mdash; Survey Network Adjustment</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -24,10 +24,15 @@
       </div>
     </div>
     <div class="topbar-note">
-      2D horizontal adjustment, separate 1D leveling &middot; <span id="appVersion">v1.7.1</span>
-      <button id="editProjectBtn" class="btn btn-small" hidden>Project settings</button>
+      2D horizontal adjustment, separate 1D leveling &middot; <span id="appVersion">v1.7.3</span>
     </div>
   </header>
+
+  <nav class="steps" aria-label="Screens">
+    <button type="button" data-screen="settings">1. Settings</button>
+    <button type="button" data-screen="import">2. Import</button>
+    <button type="button" data-screen="network">3. Network &amp; results</button>
+  </nav>
 
   <div class="layout" id="startPageWrap">
   <section class="panel" id="startPage">
@@ -133,83 +138,113 @@
   </section>
   </div>
 
-  <main class="layout" id="mainApp" hidden>
+  <div class="layout" id="importPage" hidden>
     <section class="panel" id="importPanel">
-      <h2>1. Import a network</h2>
-      <p class="hint">
-        Give either file, or both &mdash; whatever you import is <strong>added</strong> to the network already in
-        the tables below (a point id already present is skipped if it agrees, or flagged if it conflicts), so a
-        points-only file (e.g. a real-world PNEZD export with no field measurements in it) can be brought in on its
-        own; add the distance/angle observations to adjust it against afterward, by hand or via a later import.
-        Column names are matched case-insensitively (<code>ID</code>/<code>Northing</code>/<code>EASTING</code> all
-        work), and <code>descrip</code>/<code>desc</code> are accepted in place of <code>description</code> &mdash;
-        common in real data-collector exports.
-        Points CSV columns:
-        <code>id,northing,easting,elevation,description,kind,std_dev,elevation_kind,elevation_std_dev</code>
-        (PNEZD column order, with Meridian's own fields appended; <code>northing</code>/<code>easting</code> may
-        both be left blank for a point used only in the separate Leveling network below &mdash; it has no
-        horizontal position at all, so there's nothing to fill in; <code>elevation</code> is optional &mdash;
-        required if <code>elevation_kind</code>=fixed, otherwise just stored for interop with real point files;
-        kind = fixed/free (HORIZONTAL control, read by this 2D adjustment); <code>std_dev</code> is optional and
-        only meaningful when kind=fixed &mdash; leave it blank to hold that control point exactly, as before, or
-        give it a positive value to make it a <em>constrained</em> control point: its coordinates become
-        adjustable, pulled back toward the given value with that weight, and its own uncertainty feeds the
-        adjustment's statistics. <code>elevation_kind</code>/<code>elevation_std_dev</code> are the same idea but
-        for VERTICAL control, entirely independent of kind/std_dev, and read only by the separate leveling
-        adjustment below &mdash; leave both blank for a point that isn't part of any leveling network).
-        Observations CSV columns: <code>id,obs_type,from_point,to_point,at_point,value,std_dev,std_dev_unit,note,enabled</code>
-        (obs_type = distance/azimuth/angle; distances are horizontal grid distances in <span class="linear-unit-name">meters</span> (your project setting) &mdash;
-        this tool does not reduce slope or ground distances for you; <code>enabled</code> is optional, defaults to true
-        &mdash; set to false to temporarily exclude a row from the adjustment without deleting it). A row may also use
-        <code>obs_type=delta_z</code> (value = elevation(To) &minus; elevation(From)) &mdash; these rows are routed
-        automatically into the Leveling network below instead, so one combined field file with both horizontal shots
-        and height differences on the same legs can be imported here in one go, without splitting it into two files
-        by hand first; at least one benchmark needs <code>elevation_kind</code>=fixed, and other leveled points count
-        as free.
-      </p>
+      <h2>Import data</h2>
+      <p class="hint">Choose an Excel workbook or CSV files, or skip this and type your data in on the next screen.</p>
+
+      <div class="import-choices">
+        <div class="import-choice">
+          <h3>Excel workbook</h3>
+          <p class="hint">One file with a Points sheet and an Observations sheet.</p>
+          <input type="file" id="workbookFile" accept=".xlsx" aria-label="Excel workbook" />
+          <button id="templateBtn" class="btn btn-small">Get blank Excel template</button>
+        </div>
+        <div class="import-choice">
+          <h3>CSV files</h3>
+          <p class="hint">Points, observations, or both.</p>
+          <label class="file-label">Points CSV
+            <input type="file" id="pointsFile" accept=".csv" />
+          </label>
+          <label class="file-label">Observations CSV
+            <input type="file" id="obsFile" accept=".csv" />
+          </label>
+        </div>
+      </div>
+
       <div class="file-row">
-        <label class="file-label">Points CSV
-          <input type="file" id="pointsFile" accept=".csv" />
-        </label>
-        <label class="file-label">Observations CSV
-          <input type="file" id="obsFile" accept=".csv" />
-        </label>
-        <button id="importBtn" class="btn btn-primary">Import CSVs</button>
+        <button id="importBtn" class="btn btn-primary">Import</button>
         <button id="sampleBtn" class="btn">Load sample project</button>
         <button id="clearBtn" class="btn btn-danger-outline">Clear network</button>
       </div>
       <div id="importErrors" class="errors" role="alert"></div>
-    </section>
+      <p id="importNotice" class="import-notice" role="status"></p>
 
-    <section class="panel" id="traversePanel">
-      <h2>Traverse shorthand <span class="muted">(optional &mdash; one row per station instead of typing every from/to/at observation by hand)</span></h2>
-      <p class="hint">
-        Columns: <code>station,bs_point,angle,angle_std_dev,angle_std_dev_unit,distance,distance_std_dev,easting,northing,kind,description,note</code>.
-        One row per station, in walking order. <code>angle</code> is the angle right turned at that station, from
-        <code>bs_point</code> to the NEXT row's station &mdash; plain decimal degrees or DDD-MM-SS
-        (<code>163-59-30</code>, <code>009-15-30</code> / <code>163&deg;59'30&quot;</code>) are both accepted,
-        degrees zero-padded to 3 digits per survey convention. <code>bs_point</code> defaults
-        to the previous row's station (the first row must give it explicitly). Leave <code>easting/northing/kind</code>
-        blank for an intermediate station &mdash; its approximate starting coordinate is computed automatically by
-        dead-reckoning the angle+distance chain; give them on the first row (and, to close onto a second control
-        point, the last row) to anchor to known control, or just reuse an id already in the points table below.
-        The last row has no angle/distance (nothing follows it). A <strong>loop</strong> traverse repeats the first
-        row's station id as the last row; a <strong>closed/link</strong> traverse ends on a different known point;
-        an open traverse is fine too, just without a closure check.
-      </p>
-      <div class="file-row">
-        <label class="file-label">Traverse shorthand CSV
-          <input type="file" id="traverseFile" accept=".csv" />
-        </label>
-        <button id="traverseClosureBtn" class="btn">Check closure</button>
-        <button id="traverseAddBtn" class="btn btn-primary">Add to network &darr;</button>
+      <details>
+        <summary>What goes in each column</summary>
+        <p class="hint">
+          Headings can be in any order and in capitals or not. Numbers are read in
+          <span class="linear-unit-name">meters</span>, your project setting. Importing adds to what you already have:
+          a point that is already there is skipped if it matches, and reported if it doesn't.
+        </p>
+        <h3>Points</h3>
+        <table class="column-guide">
+          <tbody>
+            <tr><th><code>id</code></th><td>Required. Each point once.</td></tr>
+            <tr><th><code>northing</code> <code>easting</code></th><td>Leave both blank for a point used only in leveling.</td></tr>
+            <tr><th><code>elevation</code></th><td>Optional, except on a benchmark.</td></tr>
+            <tr><th><code>description</code></th><td>Optional. <code>descrip</code> and <code>desc</code> also work.</td></tr>
+            <tr><th><code>kind</code></th><td><strong>fixed</strong> = control. <strong>free</strong> or blank = adjusted.</td></tr>
+            <tr><th><code>std_dev</code></th><td>Fixed points only. Blank holds the point exactly; a value lets it move by about that much.</td></tr>
+            <tr><th><code>elevation_kind</code></th><td><strong>fixed</strong> = benchmark. Other leveled points can stay blank.</td></tr>
+            <tr><th><code>elevation_std_dev</code></th><td>Benchmarks only. Works like <code>std_dev</code>.</td></tr>
+          </tbody>
+        </table>
+        <h3>Observations</h3>
+        <table class="column-guide">
+          <tbody>
+            <tr><th><code>id</code></th><td>Required. Each observation once.</td></tr>
+            <tr><th><code>obs_type</code></th><td><strong>distance</strong>, <strong>angle</strong>, <strong>azimuth</strong>, or <strong>delta_z</strong> for leveling.</td></tr>
+            <tr><th><code>from_point</code> <code>to_point</code></th><td>The two ends. For an angle: the station, then the backsight.</td></tr>
+            <tr><th><code>at_point</code></th><td>Angles only: the foresight, turned clockwise from the backsight.</td></tr>
+            <tr><th><code>value</code></th><td>Angles as DDD-MM-SS or decimal degrees. Distances must already be horizontal. Leveling is To minus From.</td></tr>
+            <tr><th><code>std_dev</code></th><td>Blank uses the project default. Arcsec for angles.</td></tr>
+            <tr><th><code>std_dev_unit</code></th><td>Angles only: <strong>sec</strong> or blank, or <strong>deg</strong>.</td></tr>
+            <tr><th><code>note</code></th><td>Optional.</td></tr>
+            <tr><th><code>enabled</code></th><td><strong>false</strong> leaves the row out of the adjustment. Blank = true.</td></tr>
+          </tbody>
+        </table>
+      </details>
+
+      <details id="traversePanel">
+        <summary>Import a traverse, one row per station</summary>
+        <p class="hint">
+          A shorter CSV for a traverse: Meridian works out the points and observations from it. Repeat the first
+          station on the last row for a loop, or end on another known point. The last row has no angle or distance.
+        </p>
+        <div class="file-row">
+          <label class="file-label">Traverse CSV
+            <input type="file" id="traverseFile" accept=".csv" />
+          </label>
+          <button id="traverseClosureBtn" class="btn">Check closure</button>
+          <button id="traverseAddBtn" class="btn btn-primary">Add to network</button>
+        </div>
+        <div id="traverseErrors" class="errors" role="alert"></div>
+        <p id="traverseNotice" class="import-notice" role="status"></p>
+        <div id="traverseClosureResult" class="stats-grid"></div>
+        <table class="column-guide">
+          <tbody>
+            <tr><th><code>station</code></th><td>Required. One row per station, in walking order.</td></tr>
+            <tr><th><code>bs_point</code></th><td>The backsight. Needed on the first row; after that, blank means the previous station.</td></tr>
+            <tr><th><code>angle</code></th><td>Angle right from the backsight to the next station, as DDD-MM-SS or decimal degrees.</td></tr>
+            <tr><th><code>angle_std_dev</code> <code>angle_std_dev_unit</code></th><td>Required with an angle. The unit is <strong>sec</strong> or <strong>deg</strong>.</td></tr>
+            <tr><th><code>distance</code> <code>distance_std_dev</code></th><td>Horizontal distance to the next station, and its std dev.</td></tr>
+            <tr><th><code>easting</code> <code>northing</code> <code>kind</code></th><td>For known stations only. Leave blank and Meridian works out a starting position.</td></tr>
+            <tr><th><code>description</code> <code>note</code></th><td>Optional.</td></tr>
+          </tbody>
+        </table>
+      </details>
+
+      <div class="file-row screen-nav">
+        <button id="importBackBtn" class="btn">&larr; Settings</button>
+        <button id="importContinueBtn" class="btn btn-primary btn-large">Continue &rarr;</button>
       </div>
-      <div id="traverseErrors" class="errors" role="alert"></div>
-      <div id="traverseClosureResult" class="stats-grid"></div>
     </section>
+  </div>
 
+  <main class="layout" id="mainApp" hidden>
     <section class="panel" id="dataPanel">
-      <h2>2. Points <span class="muted">(fixed = control, held exactly unless given a ctrl std dev; free = unknown, adjusted)</span></h2>
+      <h2>1. Points <span class="muted">(fixed = control, held exactly unless given a ctrl std dev; free = unknown, adjusted)</span></h2>
       <div class="table-wrap">
         <table id="pointsTable">
           <thead>
@@ -228,7 +263,7 @@
       <p class="hint">
         Northing/Easting are only needed for a point used in the 2D horizontal
         network below. A point used only in the separate Leveling network
-        further down (section 4) can leave both blank -- it needs no
+        further down (section 3) can leave both blank -- it needs no
         horizontal position at all. Set <strong>Elev. Kind</strong> to fixed on each
         benchmark and enter its Elevation; the other leveled points count as free.
       </p>
@@ -313,7 +348,7 @@
     </section>
 
     <section class="panel" id="runPanel">
-      <h2>3. Run adjustment</h2>
+      <h2>2. Run adjustment</h2>
       <div class="options-row">
         <label>Flag threshold (StdRes = residual &divide; std dev)
           <input type="number" id="optFlagThreshold" value="3.0" step="0.1" min="0.5" />
@@ -354,17 +389,17 @@
     </section>
 
     <section class="panel" id="levelPanel">
-      <h2>4. Leveling network <span class="muted">(1D differential leveling &mdash; a separate adjustment from the 2D horizontal one above)</span></h2>
+      <h2>3. Leveling network <span class="muted">(1D differential leveling &mdash; a separate adjustment from the 2D horizontal one above)</span></h2>
       <p class="hint">
         In the Points table above, set <code>Elev. Kind</code> to fixed and enter an Elevation for at least one
         benchmark. Every other point used below counts as free. Height-difference observations go in the table below: one row per
         leveling run, <code>value</code> = elevation(To) &minus; elevation(From), a REDUCED value (already worked
         up from backsight/foresight field readings), in your project's linear unit, with <code>std_dev</code> in
         the same unit &mdash; optional; leave it blank to use the project's default leveling error model instead (set
-        on the project start page). level_observations.csv columns: <code>id,from_point,to_point,value,std_dev,note,enabled</code>
+        on the Settings screen). level_observations.csv columns: <code>id,from_point,to_point,value,std_dev,note,enabled</code>
         (<code>std_dev</code> may be a blank column or omitted entirely). This same shape of row (with an added
-        <code>obs_type=delta_z</code> column) can also be mixed into the general Observations CSV above and imported
-        in one combined file &mdash; see the Import panel's hint.
+        <code>obs_type=delta_z</code> column) can also go in the Observations sheet or CSV on the Import
+        screen, together with the 2D observations.
       </p>
       <div class="file-row">
         <label class="file-label">Level Observations CSV

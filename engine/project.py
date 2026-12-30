@@ -130,7 +130,7 @@ class ProjectSettings:
 def format_dms(value_deg: float) -> str:
     """Decimal degrees -> a "DDD-MM-SS.ss" display string, degrees
     zero-padded to 3 digits per survey convention -- see
-    engine/traverse.py's parse_angle_value() for the matching *input*
+    engine/angles.py's parse_angle_value() for the matching *input*
     format; this is the inverse, for *display* (report formatting only,
     per ProjectSettings.angular_display_unit)."""
     negative = value_deg < 0

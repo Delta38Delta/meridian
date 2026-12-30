@@ -53,6 +53,10 @@ what is explicitly out of scope and why.
   `id, northing, easting, elevation, description` -- with `kind` and
   `std_dev` appended after it, since those two are Meridian-specific,
   not part of the standard PNEZD convention.
+* An Excel workbook (`engine/io_xlsx.py`) is turned into those same two
+  CSV texts and read by the same importer, so both formats follow one set
+  of rules. Imported angle and azimuth values may be decimal degrees or
+  DDD-MM-SS (`engine/angles.py`); both are stored as decimal degrees.
 * **Observation**: `id`, `obs_type` (`distance` | `azimuth` | `angle`),
   `from_point`, `to_point`, `at_point` (angle only), `value`, `std_dev`,
   `std_dev_unit` (`sec` or `deg`; irrelevant for distances), `note`.
@@ -423,7 +427,7 @@ the statistics formulas in §7 (`stats.py`), applied to its own
   `merge_import`) is routed into the leveling network automatically
   instead of being rejected -- so a combined field export with
   distance/azimuth/angle and delta_z rows on the same legs imports
-  through the one "Import a network" panel in a single step, rather
+  through the Import screen in a single step, rather
   than having to be split by hand into the horizontal observations.csv
   and the separate `level_observations.csv` first. A routed row is
   validated against the same rules as the dedicated leveling importer

@@ -11,13 +11,13 @@ any existing product was used.
 
 ![Adjustment results for the sample project](docs/images/results.png)
 
-**Current version: 1.7.1.** It is a personal project that is still being
+**Current version: 1.7.3.** It is a personal project that is still being
 tested: check its results independently before relying on them for real
 work. See [Known limitations](#known-limitations-see-docsenginemd-9-for-the-full-precise-list).
 
 **What it does**
 
-* Imports points (PNEZD order) and observations from CSV, or lets you type
+* Imports points (PNEZD order) and observations from Excel or CSV, or lets you type
   them in. Angles are DDD-MM-SS or decimal degrees; lengths are meters, feet
   or US survey feet. Both are set once per project.
 * Holds control points fixed, or lets them adjust within a given uncertainty.
@@ -93,10 +93,12 @@ Run the application (serves both the API and the frontend on one port):
 uvicorn api.main:app --reload --port 8000
 ```
 
-Then open `http://localhost:8000/` in a browser. Click **Load sample
-project** to populate it with the bundled example network, or import your
-own `points.csv` / `observations.csv` (column formats are shown on the
-page and documented in `docs/ENGINE.md` §2 and `engine/io_csv.py`).
+Then open `http://localhost:8000/` in a browser. There are three screens:
+**Settings**, **Import** and **Network & results**. On Import, click **Load
+sample project** for the bundled example network, or bring in your own data:
+one Excel workbook (**Get blank Excel template** gives you the layout), or
+`points.csv` / `observations.csv` (open **What goes in each column** for the
+format, also documented in `docs/ENGINE.md` §2 and `engine/io_csv.py`).
 
 ![Points and observations tables](docs/images/observations.png)
 
@@ -145,7 +147,7 @@ angle and distance shot is the single most tedious and error-prone part of
 entering a real traverse (see `validation/bcit_geom4091_q1/` — getting a
 real dataset into this format, including hand-computing approximate
 starting coordinates for every free station, was most of the work). The
-**Traverse shorthand** panel on the import page removes both of those
+traverse import on the Import screen removes both of those
 steps for the common case of a sequential traverse:
 
 * One row per station, in walking order, instead of one row per
@@ -197,7 +199,7 @@ for reference.
 
 ```
 $ python -m pytest -q
-161 passed
+180 passed
 ```
 
 What the tests actually check (not just "it runs"):
@@ -246,6 +248,9 @@ What the tests actually check (not just "it runs"):
   derivative used by the engine, checked against central finite
   differences — an independent cross-check of the calculus in
   `docs/ENGINE.md` §3.
+* **Excel import** (`tests/test_io_xlsx.py`): a workbook gives the same
+  result as the same data in CSV files, dates/errors/uncalculated formulas
+  are refused, and messages name the real sheet row.
 * **CSV validation** (`tests/test_io_csv.py`): missing columns, duplicate
   ids, bad enum values, non-positive standard deviations, and a network
   with no fixed control are all rejected with specific error messages,
@@ -298,9 +303,9 @@ anything?" above.
   uncertainty than a long one. Still only an a priori random-error
   std_dev, like the flat defaults it extends — see "Known limitations"
   below for what this is *not*.
-* **Project settings start page**: a first screen (shown before the
-  points/observations/adjustment page, "Project settings" in the
-  top bar re-opens it any time) for project name, linear unit
+* **Three screens**: Settings, Import, then Network & results, with
+  buttons at the top to move between them at any time. Settings holds the
+  project name, linear unit
   (switching it converts data already entered; the engine itself does no
   conversion), angular display unit (DDD-MM-SS or decimal degrees; both
   apply to every table, result and report), confidence
@@ -311,6 +316,13 @@ anything?" above.
   significance sets the global chi-square test's alpha only — matching
   Star*Net's own Project Options, where the two are not the same
   setting.
+* Excel import (`.xlsx`): one workbook with a Points and an Observations
+  sheet, read through the same checks as the CSVs. Leveling rows go in the
+  Observations sheet. A cell Excel turned into a date (it does this to
+  entries like 10-12-30), an error value, or a formula with no saved result
+  is reported with its cell, never guessed at. Old `.xls` files need
+  re-saving as `.xlsx`.
+* Imported angles and azimuths can be DDD-MM-SS or decimal degrees.
 * CSV import with full row-by-row validation (never silently skips or
   auto-corrects a bad row), editable points/observations tables, manual
   row add/delete, in all cases backed by the same server-side validation
@@ -383,8 +395,8 @@ anything?" above.
   — `std_dev` is optional, falling back to the project's own default
   leveling error model, same rule as the 2D engine's own default std_dev
   fallback), and results/report. A height-difference row doesn't have to
-  come in through its own file either: the general "Import a network"
-  panel's observations.csv also accepts `obs_type=delta_z` rows mixed in
+  come in through its own file either: the Import screen's
+  observations file also accepts `obs_type=delta_z` rows mixed in
   alongside distance/azimuth/angle, and routes them into the leveling
   network automatically — so one combined field export (one row per
   traverse leg, carrying both a horizontal shot and a height difference)
