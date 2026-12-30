@@ -292,7 +292,7 @@ anything?" above.
   each with a standard deviation and unit. An observation's std_dev can
   be given explicitly, or left blank to fall back to a per-project
   default instrument a priori error model (distance = constant + PPM,
-  angle/azimuth = flat arcsec) set once on the project settings page —
+  angle/azimuth = flat arcsec) set once on the Settings screen —
   an explicit std_dev on a row always wins. Leaving a row blank with no
   matching project default configured is reported as a clean
   `missing_std_dev` result, never a crash or a silent guess.
@@ -425,7 +425,7 @@ anything?" above.
   *systematic* error models (EDM scale/offset, circle graduation, etc.).
   None of these is approximated by something else — they are simply
   absent, and the software will not pretend otherwise. (The project
-  settings page's "default instrument a priori error model" is a
+  settings' "default instrument a priori error model" is a
   different, much simpler thing — just a fallback *std_dev*, i.e. an
   assumed random precision, for a blank observation row; it is not a
   systematic correction model and does not change any computed value.)

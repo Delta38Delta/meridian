@@ -10,13 +10,13 @@ ang_L25,angle,2,1,3,86.527222,3.00,sec,Star*Net line L25 (At 2 From 1 To 3),true
 ang_L26,angle,3,5,P1,223.647500,3.00,sec,Star*Net line L26 (At 3 From 5 To P1),true
 ang_L27,angle,5,4,3,69.991389,3.00,sec,Star*Net line L27 (At 5 From 4 To 3),true
 ang_L28,angle,P1,3,1,75.755000,3.00,sec,Star*Net line L28 (At P1 From 3 To 1),true
-dist_L16,distance,P1,1,,351.5030,0.0031,,Star*Net line L16,true
-dist_L17,distance,1,2,,521.0700,0.0032,,Star*Net line L17,true
-dist_L18,distance,2,4,,836.7270,0.0034,,Star*Net line L18,true
-dist_L19,distance,4,5,,425.5650,0.0031,,Star*Net line L19,true
-dist_L20,distance,5,P2,,1110.1140,0.0037,,Star*Net line L20,true
-dist_L24,distance,3,P1,,658.6290,0.0033,,Star*Net line L24,true
-dist_L25,distance,2,3,,447.3660,0.0031,,Star*Net line L25,true
-dist_L26,distance,3,P1,,623.2990,0.0032,,Star*Net line L26 (confirmed blunder per Q1 f-g.dat; disabled),false
-dist_L27,distance,5,3,,623.2990,0.0032,,Star*Net line L27,true
-dist_L28,distance,P1,1,,351.5030,0.0031,,Star*Net line L28,true
+dist_L16,distance,P1,1,,351.5030,0.003081268803,,Star*Net line L16,true
+dist_L17,distance,1,2,,521.0700,0.003175855126,,Star*Net line L17,true
+dist_L18,distance,2,4,,836.7270,0.003435178058,,Star*Net line L18,true
+dist_L19,distance,4,5,,425.5650,0.003118400596,,Star*Net line L19,true
+dist_L20,distance,5,P2,,1110.1140,0.003732212798,,Star*Net line L20,true
+dist_L24,distance,3,P1,,658.6290,0.003276456720,,Star*Net line L24,true
+dist_L25,distance,2,3,,447.3660,0.003130582270,,Star*Net line L25,true
+dist_L26,distance,3,P1,,623.2990,0.003248693056,,Star*Net line L26 (confirmed blunder per Q1 f-g.dat; disabled),false
+dist_L27,distance,5,3,,623.2990,0.003248693056,,Star*Net line L27,true
+dist_L28,distance,P1,1,,351.5030,0.003081268803,,Star*Net line L28,true

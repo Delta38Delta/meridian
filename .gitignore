@@ -9,3 +9,6 @@ __pycache__/
 # regenerated locally, not something to commit.
 /build/
 /dist/
+
+# Local editor settings: they hold paths from one computer.
+/.claude/

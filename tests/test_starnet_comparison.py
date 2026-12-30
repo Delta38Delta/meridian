@@ -71,8 +71,6 @@ def test_2d_traverse_with_a_blunder_scales_precision_by_the_error_factor():
     for p in points:
         net.add_point(p)
     for o in observations:
-        if o.obs_type == ObservationType.DISTANCE:
-            o.std_dev = _edm(o.value)  # the CSV holds Star*Net's 4-decimal rounding
         net.add_observation(o)
 
     result = AdjustmentEngine(net).run()

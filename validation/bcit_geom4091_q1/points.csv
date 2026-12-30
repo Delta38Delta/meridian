@@ -1,8 +1,8 @@
-id,easting,northing,kind,description
-P1,10000.00000,10000.00000,fixed,control monument
-P2,9359.92000,9959.15700,fixed,control monument
-1,10331.01316,10118.25670,free,traverse point (approx start)
-2,10384.80534,10636.54267,free,traverse point (approx start)
-3,9937.84916,10655.68718,free,traverse point (approx start)
-4,9839.01315,11270.75318,free,traverse point (approx start)
-5,9466.99994,11064.08499,free,traverse point (approx start)
+id,northing,easting,description,kind
+P1,10000.00000,10000.00000,control monument,fixed
+P2,9959.15700,9359.92000,control monument,fixed
+1,10118.25670,10331.01316,traverse point (approx start),free
+2,10636.54267,10384.80534,traverse point (approx start),free
+3,10655.68718,9937.84916,traverse point (approx start),free
+4,11270.75318,9839.01315,traverse point (approx start),free
+5,11064.08499,9466.99994,traverse point (approx start),free

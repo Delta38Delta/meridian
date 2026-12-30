@@ -1,9 +1,20 @@
 ================================
 Survey Network Adjustment Report
 ================================
+Project: BCIT GEOM 4091 A10 Q1, as measured
+Linear unit: meters (m)
+Angles: DDD-MM-SS
 
 Status: converged
-Message: Converged in 5 iteration(s).
+Message: Converged in 4 iteration(s).
+
+-- Why the chi-square test failed --
+FAILED HIGH: the statistic is 70057476.76, above the upper limit of 21.92.
+The observations disagree by more than their std devs allow.
+Most likely cause: dist_L26 (residual -20.93036 m).
+Without dist_L26 the statistic would be about 3.28, under the limit of 20.48.
+No other single observation explains the failure.
+Check dist_L26 against the field notes before excluding it.
 
 -- Input points --
 id             kind           easting      northing  ctrl std  description
@@ -17,17 +28,17 @@ P2             fixed        9359.9200     9959.1570            control monument
 
 -- Input observations --
 id             type           from    to      at               value     std dev  unit
-ang_L16        Angle          P1      P2      1            163.99167      3.0000  sec
-ang_L17        Angle          1       P1      2            115.58528      3.0000  sec
-ang_L18        Angle          2       1       4            133.36000      3.0000  sec
-ang_L19        Angle          4       2       5            101.66111      3.0000  sec
-ang_L20        Angle          5       4       P2           124.58889      3.0000  sec
-ang_L21        Angle          P2      5       P1            80.81444      3.0000  sec
-ang_L24        Angle          3       2       P1            82.13278      3.0000  sec
-ang_L25        Angle          2       1       3             86.52722      3.0000  sec
-ang_L26        Angle          3       5       P1           223.64750      3.0000  sec
-ang_L27        Angle          5       4       3             69.99139      3.0000  sec
-ang_L28        Angle          P1      3       1             75.75500      3.0000  sec
+ang_L16        Angle          P1      P2      1         163-59-30.00      3.0000  sec
+ang_L17        Angle          1       P1      2         115-35-07.00      3.0000  sec
+ang_L18        Angle          2       1       4         133-21-36.00      3.0000  sec
+ang_L19        Angle          4       2       5         101-39-40.00      3.0000  sec
+ang_L20        Angle          5       4       P2        124-35-20.00      3.0000  sec
+ang_L21        Angle          P2      5       P1        080-48-52.00      3.0000  sec
+ang_L24        Angle          3       2       P1        082-07-58.00      3.0000  sec
+ang_L25        Angle          2       1       3         086-31-38.00      3.0000  sec
+ang_L26        Angle          3       5       P1        223-38-51.00      3.0000  sec
+ang_L27        Angle          5       4       3         069-59-29.00      3.0000  sec
+ang_L28        Angle          P1      3       1         075-45-18.00      3.0000  sec
 dist_L16       Distance       P1      1                    351.50300      0.0031  m
 dist_L17       Distance       1       2                    521.07000      0.0032  m
 dist_L18       Distance       2       4                    836.72700      0.0034  m
@@ -45,61 +56,62 @@ Unknowns:     10
 Degrees of freedom (redundancy): 11
 
 -- Convergence history --
-  iteration 1: max|correction| = 14.21916014
-  iteration 2: max|correction| = 0.07036667
-  iteration 3: max|correction| = 0.00101957
-  iteration 4: max|correction| = 0.00001116
-  iteration 5: max|correction| = 0.00000012
+  iteration 1: max|correction| = 13.89724470
+  iteration 2: max|correction| = 0.06724090
+  iteration 3: max|correction| = 0.00095198
+  iteration 4: max|correction| = 0.00001016
 
 -- Adjusted coordinates --
+NOTE: chi-square test failed high, so std devs below are scaled up by the total error factor (2523.660).
 id             kind             easting      northing      corr E      corr N     std E     std N
-1              free          10332.5770    10112.5098      1.5639     -5.7469    5.6877    8.5451
-2              free          10391.1168    10625.7360      6.3114    -10.8067   13.9644   11.1921
-3              free           9943.9706    10641.4483      6.1214    -14.2389   14.3736    5.2337
-4              free           9851.9514    11263.6043     12.9382     -7.1488   22.4781    8.8839
-5              free           9478.3547    11060.2338     11.3547     -3.8512   18.9077    7.8862
+1              free          10332.5382    10112.6620      1.5250     -5.5947    5.6276    8.4903
+2              free          10390.9080    10626.0711      6.1027    -10.4716   13.9015   11.1077
+3              free           9943.7769    10641.7713      5.9278    -13.9159   14.3031    5.2172
+4              free           9851.5115    11263.7801     12.4984     -6.9730   22.4191    8.8497
+5              free           9477.9585    11060.3089     10.9585     -3.7761   18.8600    7.8960
 P1             fixed         10000.0000    10000.0000                                            
 P2             fixed          9359.9200     9959.1570                                            
 
 -- Error ellipses (confidence level shown per point) --
-  1: semi-major=24.7393, semi-minor=15.0726, azimuth of major axis=163.66 deg, confidence=95%
-  2: semi-major=46.3188, semi-minor=20.1337, azimuth of major axis=125.69 deg, confidence=95%
-  3: semi-major=40.5894, semi-minor=14.7021, azimuth of major axis=87.85 deg, confidence=95%
-  4: semi-major=63.5182, semi-minor=24.8650, azimuth of major axis=93.15 deg, confidence=95%
-  5: semi-major=53.9795, semi-minor=20.7097, azimuth of major axis=80.59 deg, confidence=95%
+  1: semi-major=21.3287, semi-minor=12.9123, azimuth of major axis=163-34-57.70, confidence=95%
+  2: semi-major=39.9684, semi-minor=17.3094, azimuth of major axis=125-35-29.50, confidence=95%
+  3: semi-major=35.0325, semi-minor=12.7096, azimuth of major axis=087-48-52.69, confidence=95%
+  4: semi-major=54.9425, semi-minor=21.4932, azimuth of major axis=093-03-27.89, confidence=95%
+  5: semi-major=46.7099, semi-minor=17.9692, azimuth of major axis=080-29-53.61, confidence=95%
 
 -- Adjusted observations and residuals --
-id             type                 observed      computed    residual   std.resid  flag
-ang_L16        Angle               163.99167     164.96053    -0.96886       -0.62  
-ang_L17        Angle               115.58528     115.19768     0.38760        0.23  
-ang_L18        Angle               133.36000     133.28630     0.07370        0.04  
-ang_L19        Angle               101.66111     101.64450     0.01661        0.01  
-ang_L20        Angle               124.58889     124.70132    -0.11243       -0.06  
-ang_L21        Angle                80.81444      80.20967     0.60477        0.32  
-ang_L24        Angle                82.13278      82.99549    -0.86271       -0.47  
-ang_L25        Angle                86.52722      85.50533     1.02189        0.57  
-ang_L26        Angle               223.64750     223.03905     0.60845        0.40  
-ang_L27        Angle                69.99139      70.53097    -0.53958       -0.31  
-ang_L28        Angle                75.75500      76.30150    -0.54650       -0.30  
-dist_L16       Distance            351.50300     351.09249     0.41051        0.07  
-dist_L17       Distance            521.07000     516.55403     4.51597        1.12  
-dist_L18       Distance            836.72700     835.20974     1.51726        0.37  
-dist_L19       Distance            425.56500     425.36350     0.20150        0.09  
-dist_L20       Distance           1110.11400    1107.42802     2.68598        0.77  
-dist_L24       Distance            658.62900     643.89070    14.73830        2.25  
-dist_L25       Distance            447.36600     447.42216    -0.05616       -0.01  
-dist_L26       Distance            623.29900     643.89070   -20.59170       -3.32  FLAGGED
-dist_L27       Distance            623.29900     626.24232    -2.94332       -0.64  
-dist_L28       Distance            351.50300     351.09249     0.41051        0.07  
+id             type                 observed      computed       residual      StdRes  flag
+ang_L16        Angle            163-59-30.00  164-56-05.89  -000-56-35.89    -1131.96  FLAGGED
+ang_L17        Angle            115-35-07.00  115-12-08.01   000-22-58.99      459.66  FLAGGED
+ang_L18        Angle            133-21-36.00  133-17-17.34   000-04-18.66       86.22  FLAGGED
+ang_L19        Angle            101-39-40.00  101-38-56.19   000-00-43.81       14.60  FLAGGED
+ang_L20        Angle            124-35-20.00  124-41-42.88  -000-06-22.88     -127.63  FLAGGED
+ang_L21        Angle            080-48-52.00  080-13-49.69   000-35-02.31      700.77  FLAGGED
+ang_L24        Angle            082-07-58.00  082-58-56.31  -000-50-58.31    -1019.44  FLAGGED
+ang_L25        Angle            086-31-38.00  085-31-29.53   001-00-08.47     1202.82  FLAGGED
+ang_L26        Angle            223-38-51.00  223-03-13.13   000-35-37.87      712.62  FLAGGED
+ang_L27        Angle            069-59-29.00  070-30-59.17  -000-31-30.17     -630.06  FLAGGED
+ang_L28        Angle            075-45-18.00  076-17-26.16  -000-32-08.16     -642.72  FLAGGED
+dist_L16       Distance            351.50300     351.10451        0.39849      129.33  FLAGGED
+dist_L17       Distance            521.07000     516.71650        4.35350     1370.81  FLAGGED
+dist_L18       Distance            836.72700     835.23733        1.48967      433.65  FLAGGED
+dist_L19       Distance            425.56500     425.37328        0.19172       61.48  FLAGGED
+dist_L20       Distance           1110.11400    1107.46043        2.65357      710.99  FLAGGED
+dist_L24       Distance            658.62900     644.22936       14.39964     4394.88  FLAGGED
+dist_L25       Distance            447.36600     447.40667       -0.04067      -12.99  FLAGGED
+dist_L26       Distance            623.29900     644.22936      -20.93036    -6442.70  FLAGGED, most likely cause
+dist_L27       Distance            623.29900     626.22721       -2.92821     -901.35  FLAGGED
+dist_L28       Distance            351.50300     351.10451        0.39849      129.33  FLAGGED
 
 -- Variance factor --
-Weighted sum of squared residuals: 71036956.162843
+Weighted sum of squared residuals: 70057476.757068
 Degrees of freedom: 11
-Estimated variance factor (sigma0^2): 6457905.105713
+Estimated variance factor (sigma0^2): 6368861.523370
+Total error factor (sigma0): 2523.660342
 
 -- Global chi-square consistency test --
-Statistic (WSS): 71036956.162843, dof=11, alpha=0.05
+Statistic (WSS): 70057476.757068, dof=11, alpha=0.050000000000000044
 Acceptance interval: [3.8157, 21.9200]
-Result: FAILED -- residuals inconsistent with stated observation precisions (check for blunders or misestimated std devs)
+Result: FAILED HIGH -- see 'Why the chi-square test failed' at the top
 
 NOTE: standardized-residual flags and the global chi-square test are statistical indicators under the stated observation precisions. They require professional judgement to interpret, do not by themselves prove any single observation is wrong, and this adjustment does not independently verify the accuracy of the supplied fixed control coordinates.

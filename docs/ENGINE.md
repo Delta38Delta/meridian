@@ -365,7 +365,7 @@ convergence.
   (which points, which deficiency count) to act on, not just a generic
   "failed".
 
-## 9. Explicitly out of scope for v1 (do not assume these work)
+## 9. Not implemented (do not assume these work)
 
 * **Constrained adjustment is implemented, but isotropic-only.** A fixed
   point given a `std_dev` (see §6b) becomes adjustable with a weighted
@@ -378,12 +378,11 @@ convergence.
   adjustment (independent linear least squares over height differences),
   not a combined horizontal+vertical solve -- a point's horizontal and
   vertical control are adjusted independently, never simultaneously.
-* Full 3D adjustment.
 * GNSS vector observations with full covariance matrices.
 * Instrument and target height corrections, and any distance reduction
   (slope-to-horizontal, ground-to-grid, sea-level/scale-factor
   corrections).
-* Survey instrument error models (e.g. EDM scale/offset, circle
+* Systematic instrument error models (e.g. EDM scale/offset, circle
   graduation errors).
 
 None of the above is silently approximated by something else; they are
