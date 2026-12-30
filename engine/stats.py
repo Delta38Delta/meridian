@@ -7,8 +7,7 @@ for the full discussion):
 * Observation errors are assumed independent (diagonal weight matrix --
   no correlation between observations is modeled in v1) and normally
   distributed with the standard deviations supplied by the user.
-* The global chi-square / variance-factor test, and the F-distribution
-  scaling used for confidence ellipses, are valid only under those
+* The global chi-square / variance-factor test is valid only under those
   assumptions and only when degrees of freedom > 0 (a redundant
   network). A minimally constrained network (dof == 0) fits the
   observations exactly (up to linearization), so there is no
@@ -109,6 +108,21 @@ def global_chi_square_test(
     )
 
 
+def precision_scale(var_factor: VarianceFactorResult, chi2: ChiSquareTestResult) -> float:
+    """Variance multiplier for reported coordinate/elevation precision.
+
+    Same rule as Star*Net: std devs and ellipses come straight from the
+    stated observation precisions (1.0), and are inflated by the estimated
+    variance factor only when the chi-square test fails on the HIGH side.
+    They are never shrunk: a small variance factor from a handful of
+    redundant observations is weak evidence that the work was really that
+    much better than claimed.
+    """
+    if chi2.applicable and chi2.statistic > chi2.upper_critical:
+        return var_factor.sigma0_squared
+    return 1.0
+
+
 @dataclass
 class ErrorEllipse:
     semi_major: float
@@ -121,34 +135,21 @@ class ErrorEllipse:
 
 def error_ellipse(
     cofactor_2x2: np.ndarray,
-    sigma0_squared: float | None,
+    variance_scale: float,
     degrees_of_freedom: int,
     confidence_level: float = 0.95,
 ) -> ErrorEllipse:
     """cofactor_2x2 is the unscaled 2x2 (E,N) block of (A_w^T A_w)^-1 for a
-    point -- i.e. Qxx, not Cx. Multiplying by sigma0^2 gives the estimated
-    covariance Cx; this function then scales to a confidence region using
-    an F(2, dof) distribution (the standard approach when sigma0^2 is
-    estimated rather than known a priori -- see Ghilani, "Adjustment
-    Computations", on error ellipses from estimated covariance)."""
-    if sigma0_squared is None or degrees_of_freedom <= 0:
-        # No estimated variance factor available: fall back to the
-        # covariance as given (treat sigma0^2 = 1, i.e. trust the input
-        # std devs exactly) and scale with chi-square(2) instead of F.
-        cov = cofactor_2x2
-        k2 = sp_stats.chi2.ppf(confidence_level, 2)
-        note = (
-            "Degrees of freedom <= 0: variance factor could not be estimated from "
-            "redundant observations. Ellipse assumes the input standard deviations "
-            "are exactly correct (sigma0^2 = 1), scaled via chi-square(2), not tested."
-        )
-        applicable = False
-    else:
-        cov = sigma0_squared * cofactor_2x2
-        f_val = sp_stats.f.ppf(confidence_level, 2, degrees_of_freedom)
-        k2 = 2.0 * f_val
-        note = ""
-        applicable = True
+    point -- i.e. Qxx, not Cx. variance_scale comes from precision_scale().
+    The confidence region uses chi-square(2), i.e. 2.4477 x the standard
+    ellipse at 95%, which is what Star*Net reports."""
+    cov = variance_scale * cofactor_2x2
+    k2 = sp_stats.chi2.ppf(confidence_level, 2)
+    applicable = degrees_of_freedom > 0
+    note = "" if applicable else (
+        "Degrees of freedom <= 0: there are no redundant observations to test the "
+        "input standard deviations against, so this ellipse assumes they are correct."
+    )
 
     eigvals, eigvecs = np.linalg.eigh(cov)
     # eigh returns ascending order; major axis = larger eigenvalue.

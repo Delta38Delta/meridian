@@ -66,6 +66,7 @@ from .stats import (
     VarianceFactorResult,
     error_ellipse,
     global_chi_square_test,
+    precision_scale,
     standardized_residuals,
     variance_factor,
 )
@@ -418,7 +419,7 @@ class AdjustmentEngine:
         std_residual_by_id = {sr.observation_id: sr for sr in std_residuals}
         residual_by_id = {oid: r for oid, r in zip(obs_ids, residuals_unweighted)}
 
-        points_out = self._build_point_results(coords, index_of, qxx, var_factor)
+        points_out = self._build_point_results(coords, index_of, qxx, precision_scale(var_factor, chi2), dof)
         observations_out = self._build_observation_results(coords, residual_by_id, std_residual_by_id)
 
         return AdjustmentResult(
@@ -516,7 +517,7 @@ class AdjustmentEngine:
         jacobian[row, 2 * idx] += d_e
         jacobian[row, 2 * idx + 1] += d_n
 
-    def _build_point_results(self, coords, index_of, qxx, var_factor) -> dict[str, PointResult]:
+    def _build_point_results(self, coords, index_of, qxx, scale, dof) -> dict[str, PointResult]:
         out: dict[str, PointResult] = {}
         for pid, point in self.network.points.items():
             idx = index_of.get(pid)
@@ -533,14 +534,9 @@ class AdjustmentEngine:
             correction_e = e_adj - point.easting
             correction_n = n_adj - point.northing
             block = qxx[2 * idx:2 * idx + 2, 2 * idx:2 * idx + 2]
-            sigma0_sq = var_factor.sigma0_squared
-            if sigma0_sq is not None:
-                std_e = float(np.sqrt(sigma0_sq * block[0, 0])) if block[0, 0] > 0 else None
-                std_n = float(np.sqrt(sigma0_sq * block[1, 1])) if block[1, 1] > 0 else None
-            else:
-                std_e = std_n = None
-            dof = var_factor.degrees_of_freedom
-            ellipse = error_ellipse(block, sigma0_sq, dof, self.project_settings.confidence_level)
+            std_e = float(np.sqrt(scale * block[0, 0])) if block[0, 0] > 0 else None
+            std_n = float(np.sqrt(scale * block[1, 1])) if block[1, 1] > 0 else None
+            ellipse = error_ellipse(block, scale, dof, self.project_settings.confidence_level)
             out[pid] = PointResult(
                 id=pid, kind=point.kind,
                 easting=e_adj, northing=n_adj,

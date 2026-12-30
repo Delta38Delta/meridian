@@ -48,6 +48,7 @@ Degrees of freedom (redundancy): 12
   iteration 4: max|correction| = 0.00000063
 
 -- Adjusted coordinates --
+NOTE: chi-square test failed high, so std devs below are scaled up by the total error factor (2.262).
 id             kind             easting      northing      corr E      corr N     std E     std N
 A              fixed          1000.0000     1000.0000                                            
 B              fixed          1120.0000     1000.0000                                            
@@ -56,9 +57,9 @@ D              free           1080.0091     1160.0121     10.0091     10.0121   
 E              free            999.9989     1120.0049    -10.0011     10.0049    0.0034    0.0120
 
 -- Error ellipses (confidence level shown per point) --
-  C: semi-major=0.0325, semi-minor=0.0052, azimuth of major axis=019-24-26.08, confidence=95%
-  D: semi-major=0.0322, semi-minor=0.0274, azimuth of major axis=107-30-58.80, confidence=95%
-  E: semi-major=0.0334, semi-minor=0.0094, azimuth of major axis=002-56-55.28, confidence=95%
+  C: semi-major=0.0285, semi-minor=0.0045, azimuth of major axis=019-24-26.08, confidence=95%
+  D: semi-major=0.0283, semi-minor=0.0241, azimuth of major axis=107-30-58.80, confidence=95%
+  E: semi-major=0.0293, semi-minor=0.0082, azimuth of major axis=002-56-55.28, confidence=95%
 
 -- Adjusted observations and residuals --
 id             type                 observed      computed       residual   std.resid  flag
@@ -85,6 +86,7 @@ d_DA_blunder   Distance            178.96544     178.90036        0.06508       
 Weighted sum of squared residuals: 61.419694
 Degrees of freedom: 12
 Estimated variance factor (sigma0^2): 5.118308
+Total error factor (sigma0): 2.262368
 
 -- Global chi-square consistency test --
 Statistic (WSS): 61.419694, dof=12, alpha=0.050000000000000044

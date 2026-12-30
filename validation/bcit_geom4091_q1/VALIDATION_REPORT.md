@@ -7,6 +7,22 @@ benchmark to check Meridian's engine against a trusted, previously-graded
 adjustment — nothing here is the assignment's own answer key being
 reproduced as homework; the comparison is between two pieces of software.
 
+> **Update (Meridian 1.6.0).** The 1.4% and 0.2–0.4 m differences reported in
+> section 2 below were caused by this conversion, not by either engine: the
+> distance std devs were taken from the listing, which prints them to only 4
+> decimals. With the unrounded values (3 mm and 2 ppm, propagated) Meridian
+> gives a weighted sum of squares of 70,057,477 against Star\*Net's 70,057,480,
+> and every coordinate agrees within 0.1 mm.
+>
+> Meridian 1.6.0 also changed how it reports precision, to follow Star\*Net:
+> std devs and ellipses are scaled by the total error factor only when the
+> chi-square test fails high. The saved `meridian_report*.txt` files here
+> predate that, as do the std devs and ellipses quoted in sections 4 and 5.
+>
+> This network and three more (another 2D traverse and two leveling networks)
+> are now compared with Star\*Net's listings automatically in
+> [`tests/test_starnet_comparison.py`](../../tests/test_starnet_comparison.py).
+
 ## 1. How the data was converted
 
 - **Fixed points**: P1 (10000.0000 N, 10000.0000 E), P2 (9959.1570 N,

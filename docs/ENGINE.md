@@ -306,17 +306,20 @@ convergence.
   (blunder, or optimistic std devs); below the lower critical value
   suggests the stated std devs are pessimistic. **Only meaningful when
   `r > 0`**; reported as not-applicable otherwise.
-* **Coordinate covariance and error ellipses**: `Cx = σ₀² · Qxx`. For
-  each free point, the 2×2 `(E, N)` block of `Cx` is eigen-decomposed;
-  the semi-axes of the confidence ellipse are
-  `sqrt(2 · F_{1-α}(2, r) · eigenvalue)`, using the **F-distribution**
-  (not chi-square) because `σ₀²` is *estimated*, not known a priori —
-  this is the standard approach (Ghilani, *Adjustment Computations*).
-  When `r == 0` there is no estimated variance factor to scale by, and
-  the engine falls back to treating the input std devs as exactly
-  correct (`σ₀² = 1`) with a chi-square(2) scaling instead — and labels
-  that ellipse as not statistically tested, rather than silently
-  presenting it the same way as a tested one.
+* **Coordinate std devs and error ellipses**: `Cx = k · Qxx`, using the
+  same rule as Star*Net. `k = 1` (the stated observation precisions are
+  taken as given) unless the chi-square test fails on the **high** side,
+  in which case `k = σ₀²`, i.e. std devs and ellipses are multiplied by
+  the total error factor `σ₀`. They are never scaled *down*. (That
+  Star*Net also leaves them alone when the test fails low is not
+  confirmed from its documentation or a test case.) For each free point,
+  the 2×2 `(E, N)` block of `Cx` is eigen-decomposed; the semi-axes of
+  the confidence ellipse are `sqrt(χ²_{conf}(2) · eigenvalue)`, i.e.
+  2.4477 × the standard ellipse at 95%. When `r == 0` the ellipse is
+  labelled as not statistically tested. Before version 1.6.0 Meridian
+  always scaled by `σ₀²` and used an F-distribution for ellipses.
+  Leveling std devs follow the same rule. Standardized residuals below
+  still always use the estimated `σ₀²`.
 * **Standardized residuals**: `v_i / sqrt(σ₀² · Qvv_ii)`, where
   `Qvv = Qll − A·Qxx·Aᵀ` is the residuals' cofactor matrix and
   `Qll = diag(1/weight)` (independent observations). Flagged when

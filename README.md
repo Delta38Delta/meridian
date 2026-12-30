@@ -11,7 +11,7 @@ any existing product was used.
 
 ![Adjustment results for the sample project](docs/images/results.png)
 
-**Current version: 1.5.0.** It is a personal project that is still being
+**Current version: 1.6.0.** It is a personal project that is still being
 tested: check its results independently before relying on them for real
 work. See [Known limitations](#known-limitations-see-docsenginemd-9-for-the-full-precise-list).
 
@@ -35,21 +35,24 @@ distance reductions, or correlated observations.
 
 ## Has it been checked against anything?
 
-Once, in part. One real 2D traverse (7 stations, 21 observations, from a
-BCIT course assignment) was run in both Meridian and Star\*Net:
+Four networks from a BCIT course assignment were run in both Meridian and
+Star\*Net-PRO 10. With the same inputs:
 
-* With the assignment's distance blunder left in, both failed the
-  chi-square test and their weighted sums of squares were 1.4% apart. The
-  adjusted coordinates of the two points compared differed by roughly
-  0.2 to 0.4 m; the blunder is tens of metres, so the fit is badly distorted.
-* Meridian flagged the blundered distance, and only that one.
-* With it unticked, Meridian passed chi-square with millimetre-level standard
-  deviations. There were **no Star\*Net figures to compare that clean run
-  with**, so millimetre agreement between the two has not been shown.
+| Network | Coordinates / elevations | Std devs | Chi-square |
+|---|---|---|---|
+| 2D traverse, 7 observations | within 0.1 mm | match | both pass |
+| 2D traverse with a 20+ m distance blunder, 21 observations | within 0.1 mm | within 0.01% | both fail |
+| Leveling, 14 observations | within 0.1 mm | match | both pass |
+| Leveling, 6 observations | within 0.1 mm | match | both pass |
 
-The leveling adjustment has not been compared with any other package.
-Details, inputs and reports:
-[`validation/bcit_geom4091_q1/`](validation/bcit_geom4091_q1/VALIDATION_REPORT.md).
+Error ellipses match on both 2D networks. These comparisons run with the
+test suite ([`tests/test_starnet_comparison.py`](tests/test_starnet_comparison.py)).
+
+Meridian's flagged residuals are **not** the same number as Star\*Net's
+`StdRes`; [the validation report](validation/bcit_geom4091_q1/VALIDATION_REPORT.md)
+explains the difference. Four coursework networks are good evidence, not a
+certification.
+
 Independent comparisons are very welcome; please open an issue.
 
 ## Why this stack
@@ -195,7 +198,7 @@ for reference.
 
 ```
 $ python -m pytest -q
-147 passed
+152 passed
 ```
 
 What the tests actually check (not just "it runs"):
@@ -332,7 +335,7 @@ anything?" above.
   numerical rank deficiency (datum defects) — each reported with
   specifics, never silently papered over.
 * Full statistical reporting: coordinate corrections, standard
-  deviations, error ellipses (F-distribution-scaled confidence regions,
+  deviations, error ellipses (confidence regions scaled as Star*Net does,
   confidence level user-selectable), adjusted observations and residuals,
   degrees of freedom, weighted sum of squares, estimated variance factor,
   global chi-square consistency test, standardized residuals with

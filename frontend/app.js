@@ -4,9 +4,9 @@
 
 // Single source of truth for the version shown in both the page <title>
 // and the topbar's "#appVersion" span below -- no templating/build step
-// here, so bump this AND desktop/meridian.spec's two "1.5.0" strings
+// here, so bump this AND desktop/meridian.spec's two "1.6.0" strings
 // together on every release (see "Build the Mac app" in README.md).
-const MERIDIAN_VERSION = "1.5.0";
+const MERIDIAN_VERSION = "1.6.0";
 document.title = `Meridian v${MERIDIAN_VERSION} \u2014 Survey Network Adjustment`;
 document.getElementById("appVersion").textContent = `v${MERIDIAN_VERSION}`;
 
@@ -1006,11 +1006,11 @@ function renderResultsObsTable(result) {
 // "something is wrong", but failing low means the data fit better than claimed.
 function chiSquareVerdict(cs) {
   const range = `Statistic ${fmt(cs.statistic, 2)}, expected between ${fmt(cs.lower_critical, 2)} and ${fmt(cs.upper_critical, 2)}.`;
-  if (cs.passed) return { label: "PASSED", note: `${range} The residuals agree with the std devs you entered.` };
+  if (cs.passed) return { label: "PASSED", note: `${range} The residuals agree with the std devs you entered, so the std devs and ellipses below are not scaled.` };
   if (cs.statistic < cs.lower_critical) {
-    return { label: "FAILED LOW", note: `${range} The residuals are smaller than your std devs predict: the measurements agree better than you claimed. This does not point to a blunder; the std devs are probably too large.` };
+    return { label: "FAILED LOW", note: `${range} The residuals are smaller than your std devs predict: the measurements agree better than you claimed. This does not point to a blunder; the std devs are probably too large. The std devs and ellipses below are not scaled.` };
   }
-  return { label: "FAILED HIGH", note: `${range} The residuals are larger than your std devs predict: look for a blunder (check flagged rows), or std devs that are too small.` };
+  return { label: "FAILED HIGH", note: `${range} The residuals are larger than your std devs predict: look for a blunder (check flagged rows), or std devs that are too small. The std devs and ellipses below have been scaled up to match.` };
 }
 
 function chiSquareNoteHtml(cs) {

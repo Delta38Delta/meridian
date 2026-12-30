@@ -12,7 +12,7 @@ from .adjustment import AdjustmentResult, AdjustmentStatus
 from .leveling import LevelAdjustmentResult, LevelAdjustmentStatus, LevelNetwork
 from .model import Network, ObservationType, PointKind
 from .project import AngularDisplayUnit, LinearUnit, format_dms
-from .stats import ChiSquareTestResult
+from .stats import ChiSquareTestResult, precision_scale
 
 _OBS_LABEL = {
     ObservationType.DISTANCE: "Distance",
@@ -45,6 +45,13 @@ def _fmt_obs_value(
     if obs_type != ObservationType.DISTANCE and angular_display_unit == AngularDisplayUnit.DMS:
         return format_dms(value)
     return f"{value:.{digits}f}"
+
+
+def _precision_note(result) -> str:
+    if precision_scale(result.variance_factor, result.chi_square_test) == 1.0:
+        return "Std devs below come from the stated observation precisions (not scaled)."
+    factor = result.variance_factor.sigma0_squared ** 0.5
+    return f"NOTE: chi-square test failed high, so std devs below are scaled up by the total error factor ({factor:.3f})."
 
 
 def _chi_square_verdict(cs: ChiSquareTestResult) -> str:
@@ -155,6 +162,7 @@ def generate_report(
         return "\n".join(lines)
 
     w("-- Adjusted coordinates --")
+    w(_precision_note(result))
     w(
         f"{'id':<15}{'kind':<10}{'easting':>14}{'northing':>14}{'corr E':>12}{'corr N':>12}"
         f"{'std E':>10}{'std N':>10}"
@@ -220,6 +228,7 @@ def generate_report(
         w(f"Degrees of freedom: {vf.degrees_of_freedom}")
         if vf.applicable:
             w(f"Estimated variance factor (sigma0^2): {vf.sigma0_squared:.6f}")
+            w(f"Total error factor (sigma0): {vf.sigma0_squared ** 0.5:.6f}")
         else:
             w("Estimated variance factor: not applicable (degrees of freedom <= 0).")
         w("")
@@ -328,6 +337,7 @@ def generate_level_report(
         return "\n".join(lines)
 
     w("-- Adjusted elevations --")
+    w(_precision_note(result))
     w(f"{'id':<15}{'elev. kind':<12}{'elevation':>14}{'correction':>12}{'std dev':>10}")
     for pid in sorted(result.points):
         pr = result.points[pid]
@@ -375,6 +385,7 @@ def generate_level_report(
         w(f"Degrees of freedom: {vf.degrees_of_freedom}")
         if vf.applicable:
             w(f"Estimated variance factor (sigma0^2): {vf.sigma0_squared:.6f}")
+            w(f"Total error factor (sigma0): {vf.sigma0_squared ** 0.5:.6f}")
         else:
             w("Estimated variance factor: not applicable (degrees of freedom <= 0).")
         w("")

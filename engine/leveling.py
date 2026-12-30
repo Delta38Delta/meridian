@@ -39,6 +39,7 @@ from .stats import (
     StandardizedResidual,
     VarianceFactorResult,
     global_chi_square_test,
+    precision_scale,
     standardized_residuals,
     variance_factor,
 )
@@ -370,7 +371,7 @@ class LevelAdjustmentEngine:
         for pid, idx in index_of.items():
             final_elevation[pid] = float(x[idx])
 
-        points_out = self._build_point_results(final_elevation, index_of, qxx, var_factor)
+        points_out = self._build_point_results(final_elevation, index_of, qxx, precision_scale(var_factor, chi2))
         observations_out = self._build_observation_results(final_elevation, residual_by_id, std_residual_by_id)
 
         return LevelAdjustmentResult(
@@ -387,7 +388,7 @@ class LevelAdjustmentEngine:
             unknown_order=unknown_ids,
         )
 
-    def _build_point_results(self, final_elevation, index_of, qxx, var_factor) -> dict[str, LevelPointResult]:
+    def _build_point_results(self, final_elevation, index_of, qxx, scale) -> dict[str, LevelPointResult]:
         out: dict[str, LevelPointResult] = {}
         for pid, point in self.network.points.items():
             if point.elevation_kind is None:
@@ -398,9 +399,8 @@ class LevelAdjustmentEngine:
                 continue
             elevation = final_elevation[pid]
             correction = (elevation - point.elevation) if point.elevation is not None else None
-            sigma0_sq = var_factor.sigma0_squared
             variance = qxx[idx, idx]
-            std_dev = float(np.sqrt(sigma0_sq * variance)) if sigma0_sq is not None and variance > 0 else None
+            std_dev = float(np.sqrt(scale * variance)) if variance > 0 else None
             out[pid] = LevelPointResult(
                 id=pid, elevation_kind=point.elevation_kind, elevation=elevation,
                 correction=correction, std_dev=std_dev,
