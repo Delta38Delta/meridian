@@ -438,3 +438,9 @@ anything?" above.
   fixed control coordinates are correct**, and statistical flags always
   require professional judgement to interpret — the software never
   auto-removes or auto-downweights an observation based on its residual.
+
+## License
+
+[MIT](LICENSE). You can use, change and share Meridian, as long as you keep
+the copyright notice. It comes as is, with no warranty: you are responsible
+for checking any result you use.
