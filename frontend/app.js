@@ -4,9 +4,9 @@
 
 // Single source of truth for the version shown in both the page <title>
 // and the topbar's "#appVersion" span below -- no templating/build step
-// here, so bump this AND desktop/meridian.spec's two "1.7.6.1" strings
+// here, so bump this AND desktop/meridian.spec's two "1.7.6.3" strings
 // together on every release (see "Build the Mac app" in README.md).
-const MERIDIAN_VERSION = "1.7.6.1";
+const MERIDIAN_VERSION = "1.7.6.3";
 document.title = `Meridian v${MERIDIAN_VERSION} \u2014 Survey Network Adjustment`;
 document.getElementById("appVersion").textContent = `v${MERIDIAN_VERSION}`;
 
@@ -87,7 +87,7 @@ function showScreen(name) {
 
 function renderScreen() {
   Object.entries(SCREENS).forEach(([name, id]) => { $(id).hidden = name !== screen; });
-  document.querySelectorAll(".steps button").forEach((b) => {
+  document.querySelectorAll(".steps [data-screen]").forEach((b) => {
     if (b.dataset.screen === screen) b.setAttribute("aria-current", "step");
     else b.removeAttribute("aria-current");
   });
@@ -216,7 +216,7 @@ $("projAngularUnit").addEventListener("change", renderUnitLabels);
 $("unitRelabelBtn").addEventListener("click", relabelLinearUnit);
 renderUnitLabels();
 
-document.querySelectorAll(".steps button").forEach((b) => b.addEventListener("click", () => showScreen(b.dataset.screen)));
+document.querySelectorAll(".steps [data-screen]").forEach((b) => b.addEventListener("click", () => showScreen(b.dataset.screen)));
 $("startContinueBtn").addEventListener("click", () => showScreen(settingsNext));
 $("importBackBtn").addEventListener("click", () => showScreen("settings"));
 $("importContinueBtn").addEventListener("click", () => {
@@ -339,7 +339,7 @@ $("importBtn").addEventListener("click", async () => {
 });
 
 $("sampleBtn").addEventListener("click", async () => {
-  if (!okToDiscardLockedRows()) return;
+  if (!okToDiscardChanges()) return;
   const resp = await fetch("/api/example");
   if (!resp.ok) {
     showImportErrors(["Could not load the bundled sample project."]);
@@ -350,6 +350,7 @@ $("sampleBtn").addEventListener("click", async () => {
   // merging into an empty one reduces to a plain load.
   clearNetwork();
   await mergeImport({ points_csv, observations_csv }, "m"); // the sample files are in meters
+  setProjectFile(null); // so Save can't write the sample over the project that was open
 });
 
 $("clearBtn").addEventListener("click", () => {
@@ -727,7 +728,7 @@ function renderPointRows(tableId, columns) {
   showTableLock(tbody.parentElement);
 }
 
-// Decimal degrees <-> "DDD-MM-SS.ss" (degrees zero-padded to 3 digits,
+// Decimal degrees <-> "DDD-MM-SS.ss" (at least two digits for the degrees,
 // per survey convention). Mirrors engine/angles.py's parse_angle_value()
 // and engine/project.py's format_dms() exactly -- see those for why.
 function parseAngleOrDecimal(raw) {
@@ -774,7 +775,7 @@ function decimalDegreesToDms(valueDeg) {
     if (minutes >= 60) { minutes = 0; deg += 1; }
   }
   const pad = (n, w) => String(n).padStart(w, "0");
-  return `${negative ? "-" : ""}${pad(deg, 3)}-${pad(minutes, 2)}-${seconds.toFixed(2).padStart(5, "0")}`;
+  return `${negative ? "-" : ""}${pad(deg, 2)}-${pad(minutes, 2)}-${seconds.toFixed(2).padStart(5, "0")}`;
 }
 
 function obsAngleFieldIsDms() {
@@ -1054,7 +1055,7 @@ function renderLevelResultsPointsTable(result) {
     const kindLabel = p.elevation_kind === "fixed" && p.correction != null ? "fixed (constrained)" : p.elevation_kind;
     const tr = document.createElement("tr");
     tr.innerHTML = `
-      <td>${pid}</td><td>${kindLabel}</td>
+      <td>${escHtml(pid)}</td><td>${kindLabel}</td>
       <td>${fmt(p.elevation, 4)}</td><td>${p.correction != null ? fmt(p.correction, 4) : "n/a"}</td>
       <td>${fmt(p.std_dev, 4)}</td>
     `;
@@ -1065,7 +1066,7 @@ function renderLevelResultsPointsTable(result) {
 function renderLevelResultsObsTable(result, failure) {
   const table = $("levelResultsObsTable");
   table.querySelector("thead").innerHTML = `
-    <tr><th>ID</th><th>Observed</th><th>Computed</th><th>Residual</th><th title="Residual ÷ std dev, the same as Star*Net's StdRes">StdRes</th><th>Flag</th></tr>`;
+    <tr><th>ID</th><th>Observed</th><th>Computed</th><th>Residual</th><th title="Residual ÷ std dev">StdRes</th><th>Flag</th></tr>`;
   const tbody = table.querySelector("tbody");
   tbody.innerHTML = "";
   (result.observations || []).forEach((o) => {
@@ -1074,7 +1075,7 @@ function renderLevelResultsObsTable(result, failure) {
     if (o.enabled === false) {
       tr.className = "obs-disabled";
       tr.innerHTML = `
-        <td>${o.id}</td>
+        <td>${escHtml(o.id)}</td>
         <td>${fmt(o.observed_value, 5)}</td><td>${fmt(o.computed_value, 5)}</td><td>${fmt(o.residual, 5)}</td>
         <td>n/a</td>
         <td><span class="flag-pill flag-pill-muted">EXCLUDED (not used)</span></td>
@@ -1084,7 +1085,7 @@ function renderLevelResultsObsTable(result, failure) {
     }
     if (flagPills(o, failure)) tr.className = "flagged";
     tr.innerHTML = `
-      <td>${o.id}</td>
+      <td>${escHtml(o.id)}</td>
       <td>${fmt(o.observed_value, 5)}</td><td>${fmt(o.computed_value, 5)}</td><td>${fmt(o.residual, 5)}</td>
       <td>${sr && sr.standardized_value != null ? fmt(sr.standardized_value, 2) : "n/a"}</td>
       <td>${flagPills(o, failure)}</td>
@@ -1099,7 +1100,7 @@ $("exportLevelReportBtn").addEventListener("click", () => {
 });
 
 function esc(s) {
-  return String(s).replace(/"/g, "&quot;");
+  return String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 }
 
 function escHtml(s) {
@@ -1233,7 +1234,7 @@ function renderResultsPointsTable(result) {
     const tr = document.createElement("tr");
     const kindLabel = p.kind === "fixed" && p.correction_e != null ? "fixed (constrained)" : p.kind;
     tr.innerHTML = `
-      <td>${pid}</td><td>${kindLabel}</td>
+      <td>${escHtml(pid)}</td><td>${kindLabel}</td>
       <td>${fmt(p.easting, 4)}</td><td>${fmt(p.northing, 4)}</td>
       <td>${fmt(p.correction_e, 4)}</td><td>${fmt(p.correction_n, 4)}</td>
       <td>${fmt(p.std_dev_e, 4)}</td><td>${fmt(p.std_dev_n, 4)}</td>
@@ -1246,7 +1247,7 @@ function renderResultsPointsTable(result) {
 function renderResultsObsTable(result, failure) {
   const table = $("resultsObsTable");
   table.querySelector("thead").innerHTML = `
-    <tr><th>ID</th><th>Type</th><th>Observed</th><th>Computed</th><th>Residual</th><th title="Residual ÷ std dev, the same as Star*Net's StdRes">StdRes</th><th>Flag</th></tr>`;
+    <tr><th>ID</th><th>Type</th><th>Observed</th><th>Computed</th><th>Residual</th><th title="Residual ÷ std dev">StdRes</th><th>Flag</th></tr>`;
   const tbody = table.querySelector("tbody");
   tbody.innerHTML = "";
   (result.observations || []).forEach((o) => {
@@ -1255,7 +1256,7 @@ function renderResultsObsTable(result, failure) {
     if (o.enabled === false) {
       tr.className = "obs-disabled";
       tr.innerHTML = `
-        <td>${o.id}</td><td>${o.obs_type}</td>
+        <td>${escHtml(o.id)}</td><td>${o.obs_type}</td>
         <td>${fmtObs(o, "observed_value")}</td><td>${fmtObs(o, "computed_value")}</td><td>${fmtObs(o, "residual")}</td>
         <td>n/a</td>
         <td><span class="flag-pill flag-pill-muted">EXCLUDED (not used)</span></td>
@@ -1265,7 +1266,7 @@ function renderResultsObsTable(result, failure) {
     }
     if (flagPills(o, failure)) tr.className = "flagged";
     tr.innerHTML = `
-      <td>${o.id}</td><td>${o.obs_type}</td>
+      <td>${escHtml(o.id)}</td><td>${o.obs_type}</td>
       <td>${fmtObs(o, "observed_value")}</td><td>${fmtObs(o, "computed_value")}</td><td>${fmtObs(o, "residual")}</td>
       <td>${sr && sr.standardized_value != null ? fmt(sr.standardized_value, 2) : "n/a"}</td>
       <td>${flagPills(o, failure)}</td>
@@ -1320,8 +1321,8 @@ function fmt(x, digits) {
 // Export
 // ---------------------------------------------------------------------
 
-function downloadText(filename, text) {
-  const blob = new Blob([text], { type: "text/plain" });
+function downloadText(filename, text, type = "text/plain") {
+  const blob = new Blob([text], { type });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -1766,7 +1767,7 @@ function renderLegend(extraNotes) {
 function setLegend(id, items, extraNotes) {
   $(id).innerHTML =
     items.map(([label, color]) => `<span class="legend-item"><span class="legend-swatch" style="background:${color}"></span>${label}</span>`).join("") +
-    extraNotes.map((n) => `<span class="legend-item">⚠ ${n}</span>`).join("");
+    extraNotes.map((n) => `<span class="legend-item">⚠ ${escHtml(n)}</span>`).join("");
 }
 
 $("ellipseScale").addEventListener("input", () => {
@@ -1827,7 +1828,216 @@ $("showArrows").addEventListener("change", renderPlot);
 const mapPlot = setupPlot("networkPlot", "resetViewBtn");
 const levelPlot = setupPlot("levelPlot", "resetLevelViewBtn");
 
+// ---------------------------------------------------------------------
+// Project files (.meridian) -- everything typed in: settings, points and
+// observations, with their order, locks and unticked rows. Results are not
+// saved; running again works them out from the data. engine/project_file.py
+// describes the format and checks a file before it gets here.
+// ---------------------------------------------------------------------
+
+const SETTING_INPUTS = {
+  project_name: "projName", linear_unit: "projLinearUnit", angular_display: "projAngularUnit",
+  confidence_level: "projConfidence", chi_square_significance: "projChiSquare",
+  coordinate_tolerance: "projCoordTol", max_iterations: "projMaxIter", flag_threshold: "optFlagThreshold",
+  direction_std_dev_arcsec: "projDirectionArcsec", centering_std_dev: "projCenteringStdDev",
+  distance_constant: "projDistConstant", distance_ppm: "projDistPpm",
+  angle_arcsec: "projAngleArcsec", azimuth_arcsec: "projAzimuthArcsec", leveling_std_dev: "projLevelStdDev",
+};
+
+const readSettings = () =>
+  Object.fromEntries(Object.entries(SETTING_INPUTS).map(([name, id]) => [name, $(id).value]));
+const DEFAULT_SETTINGS = Object.fromEntries(Object.entries(SETTING_INPUTS).map(([name, id]) => {
+  const el = $(id);
+  return [name, el.tagName === "SELECT" ? [...el.options].find((o) => o.defaultSelected).value : el.defaultValue];
+}));
+
+function projectText() {
+  const withLocks = (rows, items) => rows.map((row, i) => ({ ...row, locked: !!items[i].locked }));
+  return JSON.stringify({
+    format: "meridian-project",
+    format_version: 1,
+    saved_with: MERIDIAN_VERSION,
+    settings: readSettings(),
+    points: withLocks(existingPointsPayload(), state.points),
+    observations: withLocks(existingObservationsPayload(), state.observations),
+    level_observations: withLocks(existingLevelObservationsPayload(), state.levelObservations),
+  }, null, 2) + "\n";
+}
+
+let projectFile = null; // the open file's name; null until first saved
+let savedText = "";     // the project as last saved or opened
+let unsaved = false;
+
+// Only in the packaged Mac app, and only once its window has finished loading.
+const macApp = () => window.pywebview && window.pywebview.api && window.pywebview.api.save_project && window.pywebview.api;
+
+function setProjectFile(name, text = projectText()) {
+  projectFile = name;
+  savedText = text;
+  if (!name && macApp()) macApp().forget_project();
+  showProjectStatus(false);
+}
+
+function showProjectStatus(isUnsaved) {
+  if (isUnsaved !== unsaved && macApp()) macApp().set_unsaved(isUnsaved);
+  unsaved = isUnsaved;
+  $("projectStatus").textContent = `${projectFile || "Untitled project"}${unsaved ? " \u2014 unsaved changes" : ""}`;
+}
+
+const checkUnsaved = () => showProjectStatus(projectText() !== savedText);
+
+// Typing counts at once, before the field is left; the regular check picks up
+// everything else (imports, moved rows, locks) and changes that were undone.
+document.addEventListener("input", (e) => {
+  if (e.target.matches("[data-f]") || Object.values(SETTING_INPUTS).includes(e.target.id)) showProjectStatus(true);
+});
+setInterval(() => {
+  const el = document.activeElement;
+  const typing = el && el.matches("input:not([type=checkbox])[data-f]");
+  if (!typing) checkUnsaved();
+}, 500);
+
+const okToDiscardChanges = () => {
+  finishTyping();
+  checkUnsaved();
+  return !unsaved || window.confirm("This project has unsaved changes. Continue without saving them?");
+};
+
+function finishTyping() {
+  if (document.activeElement) document.activeElement.blur(); // a field's value is only taken when it is left
+}
+
+function showProjectErrors(title, errors) {
+  $("projectErrors").textContent = errors.length ? `${title}\n${errors.map((e) => "  - " + e).join("\n")}` : "";
+}
+
+function loadProject(project, name) {
+  clearNetwork();
+  ["workbookFile", "pointsFile", "obsFile", "traverseFile"].forEach((id) => { $(id).value = ""; });
+  Object.entries({ ...DEFAULT_SETTINGS, ...project.settings }).forEach(([key, value]) => { $(SETTING_INPUTS[key]).value = value; });
+  currentLinearUnit = linearUnit(); // the numbers are already in this unit: nothing to convert
+  unitSwitch = null;
+  $("unitNotice").hidden = true;
+  state.points = project.points;
+  state.observations = project.observations.map(withArcsecStdDev);
+  state.levelObservations = project.level_observations;
+  renderUnitLabels();
+  renderPointsTable();
+  renderObsTables();
+  renderLevelObsTable();
+  renderPlot();
+  $("resetViewBtn").click();
+  $("resetLevelViewBtn").click();
+  setProjectFile(name);
+}
+
+function goTo(name) {
+  settingsNext = "import";
+  $("startContinueBtn").textContent = "Continue \u2192";
+  screen = name;
+  renderScreen();
+  window.scrollTo(0, 0);
+}
+
+function newProject() {
+  if (!okToDiscardChanges()) return;
+  showProjectErrors("", []);
+  loadProject({ settings: {}, points: [], observations: [], level_observations: [] }, null);
+  goTo("settings");
+}
+
+function showOpened(name, project) {
+  loadProject(project, name);
+  const levelingOnly = project.level_observations.length && !project.observations.length;
+  goTo(levelingOnly ? "leveling" : "network");
+}
+
+async function openProject() {
+  if (!macApp()) {
+    $("projectFileInput").value = "";
+    $("projectFileInput").click();
+    return;
+  }
+  if (!okToDiscardChanges()) return;
+  const opened = await macApp().open_project();
+  if (!opened) return;
+  showProjectErrors("Could not open the project:", opened.errors || []);
+  if (!opened.errors) showOpened(opened.name, opened.project);
+}
+
+$("projectFileInput").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  if (!file || !okToDiscardChanges()) return;
+  const resp = await fetch("/api/project/read", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text: await readFileAsText(file) }),
+  });
+  const body = await resp.json();
+  const errors = resp.ok ? [] : (body.detail && body.detail.errors) || ["The file could not be read."];
+  showProjectErrors("Could not open the project:", errors);
+  if (resp.ok) showOpened(file.name, body);
+});
+
+function suggestedFileName() {
+  const name = $("projName").value.replace(/[\\/:*?"<>|]/g, "-").replace(/^[.\s]+/, "").trim();
+  return projectFile || `${name || "Untitled"}.meridian`;
+}
+
+let saving = false;
+async function saveProject(saveAs) {
+  if (saving) return;
+  finishTyping();
+  if (document.querySelector("[data-f].field-error")) {
+    showProjectErrors("Not saved:", ["An angle marked in red can't be read. Correct it, then save again."]);
+    return;
+  }
+  const text = projectText();
+  let saved;
+  if (macApp()) {
+    saving = true;
+    try { saved = await macApp().save_project(suggestedFileName(), text, saveAs); } finally { saving = false; }
+  } else {
+    let name = suggestedFileName();
+    if (saveAs) name = (window.prompt("Save the project as:", name) || "").trim();
+    if (!name) return;
+    if (!name.toLowerCase().endsWith(".meridian")) name += ".meridian";
+    downloadText(name, text, "application/octet-stream");
+    saved = { name };
+  }
+  if (!saved) return; // cancelled
+  showProjectErrors("Not saved:", saved.errors || []);
+  if (!saved.errors) {
+    setProjectFile(saved.name, text);
+    checkUnsaved();
+  }
+}
+
+$("newProjectBtn").addEventListener("click", newProject);
+$("openProjectBtn").addEventListener("click", openProject);
+$("saveProjectBtn").addEventListener("click", () => saveProject(false));
+$("saveAsProjectBtn").addEventListener("click", () => saveProject(true));
+
+document.addEventListener("keydown", (e) => {
+  if (!(/Mac/.test(navigator.platform) ? e.metaKey : e.ctrlKey) || e.altKey) return;
+  const key = e.key.toLowerCase();
+  const action = {
+    s: () => saveProject(e.shiftKey),
+    o: () => !e.shiftKey && openProject(),
+    n: () => !e.shiftKey && macApp() && newProject(), // a browser keeps this one for its own new window
+  }[key];
+  if (!action || e.repeat) return;
+  e.preventDefault();
+  action();
+});
+
+// The Mac app asks for itself when it is quit (desktop/app.py, set_unsaved).
+window.addEventListener("beforeunload", (e) => {
+  if (unsaved && !macApp()) e.preventDefault();
+});
+
 // Initial render.
 renderPointsTable();
 renderObsTables();
 renderPlot();
+setProjectFile(null);

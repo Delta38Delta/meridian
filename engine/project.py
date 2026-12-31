@@ -128,8 +128,8 @@ class ProjectSettings:
 
 
 def format_dms(value_deg: float) -> str:
-    """Decimal degrees -> a "DDD-MM-SS.ss" display string, degrees
-    zero-padded to 3 digits per survey convention -- see
+    """Decimal degrees -> a "DDD-MM-SS.ss" display string, with at
+    least two digits for the degrees ("09-15-30.00", "163-59-30.00") -- see
     engine/angles.py's parse_angle_value() for the matching *input*
     format; this is the inverse, for *display* (report formatting only,
     per ProjectSettings.angular_display_unit)."""
@@ -148,4 +148,4 @@ def format_dms(value_deg: float) -> str:
             minutes = 0
             deg += 1
     sign = "-" if negative else ""
-    return f"{sign}{deg:03d}-{minutes:02d}-{seconds:05.2f}"
+    return f"{sign}{deg:02d}-{minutes:02d}-{seconds:05.2f}"

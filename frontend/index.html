@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Meridian v1.7.6.1 &mdash; Survey Network Adjustment</title>
+  <title>Meridian v1.7.6.3 &mdash; Survey Network Adjustment</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -24,7 +24,7 @@
       </div>
     </div>
     <div class="topbar-note">
-      2D horizontal adjustment, separate 1D leveling &middot; <span id="appVersion">v1.7.6.1</span>
+      2D horizontal adjustment, separate 1D leveling &middot; <span id="appVersion">v1.7.6.3</span>
     </div>
   </header>
 
@@ -33,7 +33,16 @@
     <button type="button" data-screen="import">2. Import</button>
     <button type="button" data-screen="network">3. 2D network</button>
     <button type="button" data-screen="leveling">4. Leveling</button>
+    <div class="project-bar" role="group" aria-label="Project file">
+      <span id="projectStatus" role="status"></span>
+      <button type="button" id="newProjectBtn" class="btn btn-small">New</button>
+      <button type="button" id="openProjectBtn" class="btn btn-small">Open&hellip;</button>
+      <button type="button" id="saveProjectBtn" class="btn btn-small">Save</button>
+      <button type="button" id="saveAsProjectBtn" class="btn btn-small">Save As&hellip;</button>
+      <input type="file" id="projectFileInput" accept=".meridian" hidden />
+    </div>
   </nav>
+  <div id="projectErrors" class="errors" role="alert"></div>
 
   <div class="layout" id="startPageWrap">
   <section class="panel" id="startPage">
@@ -94,7 +103,7 @@
     </div>
 
     <h3>Instrument profile
-      <span class="muted">(optional &mdash; derives Angle/Azimuth defaults below from your total station's own spec sheet, the way Star*Net does; leave blank to just use the flat Angle/Azimuth fields below instead)</span>
+      <span class="muted">(optional &mdash; derives Angle/Azimuth defaults below from your total station's own spec sheet, which is standard industry practice; leave blank to just use the flat Angle/Azimuth fields below instead)</span>
     </h3>
     <div class="options-row">
       <label>Direction std dev, single-face (arcsec)
@@ -110,9 +119,9 @@
       <strong>Azimuth</strong> (= this value) and <strong>Angle</strong> (= this value &times; &radic;2, since an
       angle right is the difference of two directions) below, instead of using the flat Angle/Azimuth fields.
       <strong>Centering/setup error</strong>: how confident you are the instrument and target sit exactly over
-      their points. When set, it adds a distance-scaled error budget to Distance, Angle, and Azimuth defaults
-      below (a short sight is hurt more by the same centering error than a long one) &mdash; independent of
-      whether Direction std dev above is set.
+      their points. When set, it is added to the Distance default below, and to Angle and Azimuth
+      when Direction std dev above is also set. A short sight is hurt more by the same centering error than a
+      long one.
     </p>
 
     <h3>Default instrument a priori error model
@@ -272,9 +281,8 @@
 
       <h2>Observations</h2>
       <p class="hint">
-        Each observation type has its own table below, one row per shot --
-        the same layout Star*Net itself reports in (At/From/To/Angle/StdErr,
-        From/To/Distance/StdErr). The Angle/Azimuth value accepts
+        Each observation type has its own table below, one row per shot.
+        The Angle/Azimuth value accepts
         DDD-MM-SS (e.g. <code>163-59-30</code>) or a plain decimal degree.
       </p>
 
@@ -283,8 +291,8 @@
         <strong>At</strong> = the station the instrument was set up on (where
         the angle was turned). <strong>From</strong> = the backsight -- the
         point sighted first. <strong>To</strong> = the foresight -- the point
-        sighted after turning the angle. Same order and words Star*Net uses
-        for its own At-From-To angle convention.
+        sighted after turning the angle. This At-From-To order is
+        standard industry practice.
       </p>
       <div class="table-wrap">
         <table id="angleObsTable">
@@ -329,7 +337,7 @@
       <h3>Azimuth observations</h3>
       <p class="hint">
         A compass direction from North, clockwise, 0&ndash;360&deg; -- not the
-        same as a Star*Net quadrant bearing (e.g. N45-30-00E). Accepts
+        same as a quadrant bearing (e.g. N45-30-00E). Accepts
         DDD-MM-SS or a plain decimal degree.
       </p>
       <div class="table-wrap">
@@ -341,7 +349,7 @@
               <th title="A short name you pick for this row (e.g. az1) -- just a label, it has no effect on the adjustment">ID</th>
               <th title="The station the measurement was taken from">From</th>
               <th title="The point measured to">To</th>
-              <th title="The azimuth actually measured in the field, before any adjustment -- accepts DDD-MM-SS (036-52-12) or a plain decimal degree">Azimuth (<span class="angular-unit">DDD-MM-SS</span>)</th>
+              <th title="The azimuth actually measured in the field, before any adjustment -- accepts DDD-MM-SS (36-52-12) or a plain decimal degree">Azimuth (<span class="angular-unit">DDD-MM-SS</span>)</th>
               <th title="How precise you trust this azimuth to be (one standard deviation), always in arcseconds -- leave blank to use the project's default error model instead">Std dev (arcsec)</th>
               <th title="Optional note for your own reference -- never read by the adjustment">Note</th><th class="row-actions"><button type="button" class="table-lock" hidden></button></th>
             </tr>

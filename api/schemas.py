@@ -130,6 +130,10 @@ class LevelAdjustRequest(BaseModel):
     project: ProjectSettingsIn = ProjectSettingsIn()  # error-model defaults, name and linear unit apply
 
 
+class ProjectFileIn(BaseModel):
+    text: str  # the contents of a .meridian file
+
+
 class LevelCsvImportRequest(BaseModel):
     """Unlike CsvImportRequest, there is no points-file half here: leveling
     observations always reference points that already exist in the

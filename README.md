@@ -5,13 +5,13 @@ weighted least-squares adjustments of distances, azimuths and horizontal
 angles (2D), and a separate adjustment of leveling runs (1D), and shows the
 working so another surveyor can review it.
 
-It covers some of the same ground as Star\*Net but is an independent
-implementation with its own engine, API and interface. No code or UI from
-any existing product was used.
+It follows standard industry practice for least-squares adjustment, but is an
+independent implementation with its own engine, API and interface. No code or
+UI from any existing product was used.
 
 ![Adjustment results for the sample project](docs/images/results.png)
 
-**Current version: 1.7.6.1.** It is a personal project that is still being
+**Current version: 1.7.6.3.** It is a personal project that is still being
 tested: check its results independently before relying on them for real
 work. See [Known limitations](#known-limitations-see-docsenginemd-9-for-the-full-precise-list).
 
@@ -27,6 +27,8 @@ work. See [Known limitations](#known-limitations-see-docsenginemd-9-for-the-full
 * Adjusts leveling networks separately, including points with no Northing or
   Easting.
 * Enters a traverse one row per station, with a raw closure check.
+* Saves a job as a `.meridian` project file: settings, points and observations,
+  but not results, which are worked out again from the data.
 * Opens the report and coordinates in their own window to print, save as PDF,
   or save as text/CSV.
 
@@ -35,8 +37,8 @@ distance reductions, or correlated observations.
 
 ## Has it been checked against anything?
 
-Four networks from a BCIT course assignment were run in both Meridian and
-Star\*Net-PRO 10. With the same inputs:
+Four networks from a BCIT course assignment were run in both Meridian and an
+established commercial adjustment package. With the same inputs:
 
 | Network | Coordinates / elevations | Std devs | Chi-square |
 |---|---|---|---|
@@ -46,13 +48,18 @@ Star\*Net-PRO 10. With the same inputs:
 | Leveling, 6 observations | within 0.1 mm | match | both pass |
 
 Error ellipses match on both 2D networks. These comparisons run with the
-test suite ([`tests/test_starnet_comparison.py`](tests/test_starnet_comparison.py)).
+test suite.
 
 `StdRes` also matches wherever it was compared (the blunder traverse and both
 leveling networks). Four coursework networks are good evidence, not a
 certification.
 
 Independent comparisons are very welcome; please open an issue.
+
+## How to use it
+
+The **[user manual](docs/MANUAL.md)** covers each screen, a five-minute example,
+how to read the results, and what to do when something goes wrong.
 
 ## Why this stack
 
@@ -161,8 +168,8 @@ steps for the common case of a sequential traverse:
 * Approximate starting coordinates for free stations are computed
   automatically by dead-reckoning the angle+distance chain, instead of by
   hand.
-* `angle` accepts plain decimal degrees or a DDD-MM-SS string, degrees
-  zero-padded to 3 digits per survey convention (`163-59-30`, `009-15-30`,
+* `angle` accepts plain decimal degrees or a DDD-MM-SS string (leading
+  zeros optional: `163-59-30`, `09-15-30`,
   `163°59'30"`), the same as the other imported files.
 * Works for an **open** traverse, a **loop** traverse (last row repeats
   the first row's station id), and a **closed/link** traverse (last row is
@@ -255,6 +262,9 @@ What the tests actually check (not just "it runs"):
 * **Excel import** (`tests/test_io_xlsx.py`): a workbook gives the same
   result as the same data in CSV files, dates/errors/uncalculated formulas
   are refused, and messages name the real sheet row.
+* **Project files** (`tests/test_project_file.py`): everything typed in comes
+  back in the same order, and a damaged or unrelated file is refused with
+  the reason.
 * **CSV validation** (`tests/test_io_csv.py`): missing columns, duplicate
   ids, bad enum values, non-positive standard deviations, and a network
   with no fixed control are all rejected with specific error messages,
@@ -281,7 +291,7 @@ What the tests actually check (not just "it runs"):
   requires an elevation, `elevation_std_dev` only meaningful when fixed,
   must be positive).
 
-For the comparisons against Star\*Net, see "Has it been checked against
+For the comparisons against other software, see "Has it been checked against
 anything?" above.
 
 ## What is implemented
@@ -297,8 +307,8 @@ anything?" above.
   matching project default configured is reported as a clean
   `missing_std_dev` result, never a crash or a silent guess.
 * **Instrument profile**, an optional, more realistic alternative to the
-  flat angle/azimuth defaults above, modeled on how Star\*Net derives a
-  priori precision from a total station's own spec sheet: a single-face
+  flat angle/azimuth defaults above, following the
+  standard practice of working out precision from a total station's own spec sheet: a single-face
   "Direction std dev" (arcsec) that derives azimuth (= itself) and angle
   (= itself × √2, since an angle right is the difference of two
   directions), plus a "Centering/setup error" (linear unit) that adds a
@@ -317,9 +327,7 @@ anything?" above.
   and the default instrument a priori error model above. Confidence
   level and chi-square significance are deliberately independent
   numbers — confidence level scales error ellipses only, chi-square
-  significance sets the global chi-square test's alpha only — matching
-  Star*Net's own Project Options, where the two are not the same
-  setting.
+  significance sets the global chi-square test's alpha only.
 * Excel import (`.xlsx`): one workbook with a Points and an Observations
   sheet, read through the same checks as the CSVs. Leveling rows go in the
   Observations sheet. A cell Excel turned into a date (it does this to
@@ -335,7 +343,7 @@ anything?" above.
 * Fix/unfix for points (the `kind` = fixed/free dropdown) and a parallel
   enable/disable ("Use" checkbox) for observations: an unticked row is
   kept exactly as entered and shown in every output, but excluded from
-  the adjustment — equivalent to Star*Net's freeze/unfreeze, without
+  the adjustment, without
   deleting or losing the row.
 * **Constrained adjustment**: giving a fixed point a control standard
   deviation (the "Ctrl Std Dev" column) makes it adjustable instead of
@@ -351,7 +359,7 @@ anything?" above.
   numerical rank deficiency (datum defects) — each reported with
   specifics, never silently papered over.
 * Full statistical reporting: coordinate corrections, standard
-  deviations, error ellipses (confidence regions scaled as Star*Net does,
+  deviations, error ellipses (scaled by standard industry practice,
   confidence level user-selectable), adjusted observations and residuals,
   degrees of freedom, weighted sum of squares, estimated variance factor,
   global chi-square consistency test, `StdRes` (residual over std dev) with
@@ -438,7 +446,7 @@ anything?" above.
   assumed random precision, for a blank observation row; it is not a
   systematic correction model and does not change any computed value.)
 * One large blunder can also flag good observations near it, because the
-  error spreads through the network (Star\*Net does the same). Start with
+  error spreads through the network. Start with
   the row marked "most likely cause", and re-run before excluding others.
 * A passing adjustment (converged, chi-square test passed, no flags) is
   a statement about internal consistency of the observations given their

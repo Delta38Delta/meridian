@@ -45,21 +45,21 @@ def test_project_settings_rejects_negative_default_error_model_values():
 # format_dms
 # ---------------------------------------------------------------------------
 
-def test_format_dms_basic_and_zero_padded():
+def test_format_dms_basic_and_two_digit_degrees():
     assert format_dms(163 + 59 / 60 + 30 / 3600) == "163-59-30.00"
-    assert format_dms(9 + 15 / 60 + 30 / 3600) == "009-15-30.00"
-    assert format_dms(0.0) == "000-00-00.00"
+    assert format_dms(9 + 15 / 60 + 30 / 3600) == "09-15-30.00"
+    assert format_dms(0.0) == "00-00-00.00"
 
 
 def test_format_dms_negative():
-    assert format_dms(-(9 + 15 / 60)) == "-009-15-00.00"
+    assert format_dms(-(9 + 15 / 60)) == "-09-15-00.00"
 
 
 def test_format_dms_handles_seconds_rounding_carry():
     # 1 degree, 0 minutes, 59.997 seconds should carry to 1-01-00.00, not
-    # print an invalid "001-00-60.00".
+    # print an invalid "01-00-60.00".
     value = 1.0 + 59.997 / 3600.0
-    assert format_dms(value) == "001-01-00.00"
+    assert format_dms(value) == "01-01-00.00"
 
 
 # ---------------------------------------------------------------------------
@@ -302,8 +302,8 @@ def test_report_formats_angles_as_dms_when_requested():
     decimal_report = generate_report(net, result, angular_display_unit=AngularDisplayUnit.DECIMAL_DEGREES)
     dms_report = generate_report(net, result, angular_display_unit=AngularDisplayUnit.DMS)
 
-    assert "000-00-00.00" in dms_report
-    assert "000-00-00.00" not in decimal_report
+    assert "00-00-00.00" in dms_report
+    assert "00-00-00.00" not in decimal_report
 
 
 def test_report_includes_project_name_when_given():

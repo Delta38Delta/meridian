@@ -8,8 +8,11 @@ frozen Mac app (see desktop/meridian.spec) -- normal development still uses
 
 from __future__ import annotations
 
+import os
+import pathlib
 import shutil
 import socket
+import tempfile
 import threading
 import time
 
@@ -18,6 +21,9 @@ import webview
 
 from api.main import TEMPLATE_PATH
 from api.main import app as fastapi_app
+from engine.project_file import ProjectFileError, read_project
+
+PROJECT_SUFFIX = ".meridian"
 
 
 def _free_port() -> int:
@@ -55,6 +61,20 @@ def _wait_until_ready(port: int, timeout: float = 10.0) -> None:
     raise RuntimeError("Meridian's local server did not start in time")
 
 
+def _write_whole(path: pathlib.Path, text: str) -> None:
+    """Write beside the file, then swap it in, so a failure half-way
+    (a full disk, say) leaves the previous save as it was."""
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(temp, path.stat().st_mode & 0o777 if path.exists() else 0o644)
+        os.replace(temp, path)
+    except BaseException:
+        os.unlink(temp)
+        raise
+
+
 class Api:
     """JS-callable bridge for packaged-app-only affordances (frontend/app.js
     showReport()). pywebview's WKWebView backend does not support <a
@@ -64,6 +84,9 @@ class Api:
     the native-window replacement: a report opens in its own window
     rather than replacing the main one, and "save" uses a real macOS
     Save panel instead of a browser download."""
+
+    def __init__(self) -> None:
+        self._project_path: pathlib.Path | None = None
 
     def show_report(self, title: str, html: str) -> None:
         # Same Api instance (js_api=self), so the report window's own
@@ -97,6 +120,59 @@ class Api:
             f.write(text)
         return True
 
+    # -- project files ---------------------------------------------------
+    # Where the open project lives is remembered here, never passed in from
+    # the page: Save can only write to a file the user picked in a dialog.
+
+    def open_project(self) -> dict | None:
+        """None if cancelled, else {"name", "project"} or {"errors"}."""
+        result = webview.windows[0].create_file_dialog(
+            webview.FileDialog.OPEN, file_types=("Meridian project (*.meridian)",)
+        )
+        if not result:
+            return None
+        path = pathlib.Path(result if isinstance(result, str) else result[0])
+        try:
+            project = read_project(path.read_text(encoding="utf-8"))
+        except ProjectFileError as exc:
+            return {"errors": exc.errors}
+        except UnicodeDecodeError:
+            return {"errors": ["This isn't a Meridian project file, or it is damaged."]}
+        except OSError as exc:
+            return {"errors": [f"Could not read {path.name}: {exc.strerror}"]}
+        self._project_path = path
+        return {"name": path.name, "project": project}
+
+    def save_project(self, suggested_name: str, text: str, save_as: bool = False) -> dict | None:
+        """None if cancelled, else {"name"} or {"errors"}."""
+        path = None if save_as else self._project_path
+        if path is None:
+            result = webview.windows[0].create_file_dialog(
+                webview.FileDialog.SAVE, save_filename=suggested_name
+            )
+            if not result:
+                return None
+            path = pathlib.Path(result if isinstance(result, str) else result[0])
+            if path.suffix.lower() != PROJECT_SUFFIX:
+                # The dialog only asked about replacing the name as typed.
+                path = path.with_name(path.name + PROJECT_SUFFIX)
+                if path.exists():
+                    return {"errors": [f"{path.name} already exists. Save again and choose another name."]}
+        try:
+            _write_whole(path, text)
+        except OSError as exc:
+            return {"errors": [f"Could not save {path.name}: {exc.strerror}"]}
+        self._project_path = path
+        return {"name": path.name}
+
+    def forget_project(self) -> None:
+        """New project: the next Save asks where to put it."""
+        self._project_path = None
+
+    def set_unsaved(self, unsaved: bool) -> None:
+        """Closing the window or quitting asks first while this is on."""
+        webview.windows[0].confirm_close = bool(unsaved)
+
     def save_template(self) -> bool:
         result = webview.windows[0].create_file_dialog(
             webview.FileDialog.SAVE, save_filename=TEMPLATE_PATH.name
@@ -119,6 +195,7 @@ def main() -> None:
         height=840,
         min_size=(900, 600),
         js_api=Api(),
+        localization={"global.quitConfirmation": "This project has unsaved changes. Quit without saving?"},
     )
     webview.start()
 

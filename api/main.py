@@ -34,6 +34,7 @@ from engine.io_xlsx import WorkbookCsv, read_workbook
 from engine.leveling import LevelAdjustmentEngine, LevelObservation
 from engine.model import AngleUnit, Network, Observation, ObservationType, Point, PointKind
 from engine.project import AngularDisplayUnit, LinearUnit, ProjectSettings
+from engine.project_file import ProjectFileError, read_project
 from engine.report import (
     adjustment_settings, explain_adjustment, explain_level_adjustment, generate_level_report,
     generate_report, level_settings,
@@ -45,6 +46,7 @@ from .schemas import (
     LevelAdjustRequest,
     LevelCsvImportRequest,
     NetworkIn,
+    ProjectFileIn,
     ProjectSettingsIn,
     TraverseRequest,
 )
@@ -180,6 +182,16 @@ def _project_settings_from_schema(
 @app.get("/api/health")
 def health() -> dict:
     return {"status": "ok"}
+
+
+@app.post("/api/project/read")
+def read_project_file(req: ProjectFileIn) -> dict:
+    """Checks a .meridian project file opened in a browser. The Mac app reads
+    files itself, through the same check (desktop/app.py)."""
+    try:
+        return read_project(req.text)
+    except ProjectFileError as exc:
+        raise HTTPException(status_code=422, detail={"errors": exc.errors}) from exc
 
 
 @app.post("/api/network/import")

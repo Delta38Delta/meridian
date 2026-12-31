@@ -17,9 +17,8 @@ _DASH_LOOKALIKES = str.maketrans({c: "-" for c in "\u2010\u2011\u2012\u2013\u201
 
 def parse_angle_value(raw: str) -> float:
     """Decimal degrees, accepting either a plain float ("163.991667") or a
-    DDD-MM-SS string -- degrees zero-padded to 3 digits per survey convention
-    ("163-59-30", "009-15-30", "163°59'30\""). The padding is cosmetic only:
-    "9-15-30" parses identically to "009-15-30". En dash/em dash/minus-sign
+    DDD-MM-SS string ("163-59-30", "09-15-30", "163°59'30\""). Leading zeros
+    don't matter: "9-15-30" and "009-15-30" read the same as "09-15-30". En dash/em dash/minus-sign
     lookalikes for "-" are normalized first (see _DASH_LOOKALIKES above)."""
     s = (raw or "").strip()
     if not s:

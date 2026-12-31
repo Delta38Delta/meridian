@@ -46,7 +46,7 @@ HOW_TO = [
     (None, OBSERVATIONS_FIELDS),
     (None, ["D1", "distance", "CP1", "T1", "", "94.852", 0.005, "", "", ""]),
     (None, ["A1", "angle", "T1", "CP1", "T2", "163-59-30", 3, "sec", "", ""]),
-    (None, ["Z1", "azimuth", "CP1", "T1", "", "026-04-48", 5, "sec", "", ""]),
+    (None, ["Z1", "azimuth", "CP1", "T1", "", "26-04-48", 5, "sec", "", ""]),
     (None, ["L1", "delta_z", "CP1", "BM2", "", "1.234", 0.003, "", "height difference, To minus From", ""]),
     ("value: angles and azimuths as DDD-MM-SS or decimal degrees; distances and height differences as numbers.",
      None),

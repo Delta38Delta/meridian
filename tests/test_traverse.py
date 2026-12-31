@@ -51,6 +51,7 @@ def test_parse_angle_value_dms_variants():
 def test_parse_angle_value_ddd_mm_ss_zero_padded_degrees():
     expected = 9 + 15 / 60 + 30 / 3600
     assert parse_angle_value("009-15-30") == pytest.approx(expected)
+    assert parse_angle_value("09-15-30") == pytest.approx(expected)
     assert parse_angle_value("9-15-30") == pytest.approx(expected)
 
 

@@ -275,10 +275,7 @@ instead:
 
 This is the standard way a least-squares adjustment handles control that
 is not perfectly known (Ghilani, *Adjustment Computations*, ch. 20-21),
-and is conceptually identical to what Star\*Net does internally with its
-own `fixed_linear_std_err` setting -- the difference here is that it is
-an explicit, per-point, user-supplied value rather than one tiny global
-default applied uniformly. Still isotropic only in v1: there is no
+with an explicit, user-supplied value for each point. Still isotropic only in v1: there is no
 correlated or elliptical (direction-dependent) prior on a control point's
 uncertainty, consistent with the no-observation-correlation limitation in
 §4.
@@ -301,9 +298,7 @@ convergence.
   `H₀: σ₀² == 1` (i.e. the stated observation precisions are correct),
   comparing `WSS` against the `χ²(r)` distribution at
   `alpha = 1 − chi_square_significance` (`ProjectSettings.chi_square_significance`,
-  independent of `confidence_level` below — Star*Net likewise keeps a
-  project's chi-square significance and confidence level as two
-  separate numbers; conflating them was a bug in an earlier version of
+  independent of `confidence_level` below; conflating them was a bug in an earlier version of
   this engine, fixed when `ProjectSettings` was introduced). A statistic
   above the upper critical value suggests
   the data disagrees with the stated precisions by more than chance
@@ -316,13 +311,13 @@ convergence.
   under the limit. This is exact for leveling. In 2D it only picks the
   four leading candidates, and the adjustment is re-run without each one.
   One suspect is named only when no other single removal would also pass.
-* **Coordinate std devs and error ellipses**: `Cx = k · Qxx`, using the
-  same rule as Star*Net. `k = 1` (the stated observation precisions are
+* **Coordinate std devs and error ellipses**: `Cx = k · Qxx`, following
+  standard industry practice. `k = 1` (the stated observation precisions are
   taken as given) unless the chi-square test fails on the **high** side,
   in which case `k = σ₀²`, i.e. std devs and ellipses are multiplied by
-  the total error factor `σ₀`. They are never scaled *down*. (That
-  Star*Net also leaves them alone when the test fails low is not
-  confirmed from its documentation or a test case.) For each free point,
+  the total error factor `σ₀`. They are never scaled *down*. (None of
+  the comparison networks fail low, so that case has not been checked
+  against another package.) For each free point,
   the 2×2 `(E, N)` block of `Cx` is eigen-decomposed; the semi-axes of
   the confidence ellipse are `sqrt(χ²_{conf}(2) · eigenvalue)`, i.e.
   2.4477 × the standard ellipse at 95%. When `r == 0` the ellipse is
@@ -330,7 +325,7 @@ convergence.
   always scaled by `σ₀²` and used an F-distribution for ellipses.
   Leveling std devs follow the same rule.
 * **Standardized residuals**: `StdRes = v_i / σ_i`, the residual over the
-  observation's own a priori std dev, the same as Star*Net's `StdRes`.
+  observation's own a priori std dev.
   Flagged when `|StdRes| ≥` a user-configurable threshold (default 3).
   An observation that nothing else checks (`Qvv_ii ≈ 0`, where
   `Qvv = Qll − A·Qxx·Aᵀ`) shows `n/a`, because its residual is always

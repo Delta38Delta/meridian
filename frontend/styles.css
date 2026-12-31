@@ -53,6 +53,12 @@ body {
 .steps button { font: inherit; font-size: 0.85rem; padding: 6px 14px; border: 1px solid var(--border); border-radius: 999px; background: #fff; color: var(--navy); cursor: pointer; }
 .steps button[aria-current] { background: var(--navy); border-color: var(--navy); color: #fff; }
 
+.project-bar { margin-left: auto; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.steps .project-bar button { margin-top: 0; color: var(--ink); border-radius: 6px; font-size: 0.8rem; padding: 5px 10px; }
+#projectStatus { font-size: 0.8rem; color: var(--muted); margin-right: 6px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#projectErrors { max-width: 1200px; margin: 0 auto; padding: 0 20px; }
+#projectErrors:not(:empty) { margin-top: 8px; }
+
 .import-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
 .import-choice { border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 #importPanel .import-choice h3, .import-choice .hint { margin: 0; }
