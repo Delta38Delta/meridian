@@ -11,7 +11,7 @@ any existing product was used.
 
 ![Adjustment results for the sample project](docs/images/results.png)
 
-**Current version: 1.7.6.** It is a personal project that is still being
+**Current version: 1.7.6.1.** It is a personal project that is still being
 tested: check its results independently before relying on them for real
 work. See [Known limitations](#known-limitations-see-docsenginemd-9-for-the-full-precise-list).
 
@@ -93,8 +93,8 @@ Run the application (serves both the API and the frontend on one port):
 uvicorn api.main:app --reload --port 8000
 ```
 
-Then open `http://localhost:8000/` in a browser. There are three screens:
-**Settings**, **Import** and **Network & results**. On Import, click **Load
+Then open `http://localhost:8000/` in a browser. There are four screens:
+**Settings**, **Import**, **2D network** and **Leveling**. On Import, click **Load
 sample project** for the bundled example network, or bring in your own data:
 one Excel workbook (**Get blank Excel template** gives you the layout), or
 `points.csv` / `observations.csv` (open **What goes in each column** for the
@@ -307,7 +307,7 @@ anything?" above.
   uncertainty than a long one. Still only an a priori random-error
   std_dev, like the flat defaults it extends — see "Known limitations"
   below for what this is *not*.
-* **Three screens**: Settings, Import, then Network & results, with
+* **Four screens**: Settings, Import, 2D network and Leveling, with
   buttons at the top to move between them at any time. Settings holds the
   project name, linear unit
   (switching it converts data already entered; the engine itself does no
@@ -365,10 +365,10 @@ anything?" above.
 
   ![Network plot with direction arrows and error ellipses](docs/images/network-plot.png)
 
-  Leveling runs are drawn on it too, as dashed lines where
-  the points have a Northing/Easting. Where they don't, the plot shows
-  the leveling network as a diagram (not to scale) with each height
-  difference, its direction and the adjusted elevations:
+* The Leveling screen has its own plot, showing each height difference,
+  its direction and the adjusted elevations. Points are drawn at their
+  Northing/Easting when they all have one, and otherwise as a diagram
+  (not to scale):
 
   ![Leveling network drawn as a diagram](docs/images/leveling-plot.png)
 
@@ -399,13 +399,13 @@ anything?" above.
   a second, fully independent weighted least-squares solver over
   height-difference observations — not a combined 3D solve. A point's
   vertical control is separate from its horizontal control: set
-  `Elev. Kind` to fixed on each benchmark in the Points table (any other
+  `Elev. Kind` to fixed on each benchmark on the Leveling screen (any other
   point used in a leveling row counts as free) and, for a
   constrained benchmark, `Elev. Ctrl Std`, mirroring the horizontal
   fixed/free/constrained pattern exactly but for vertical control. The
   solve is exactly linear (no iteration needed), reuses the same
   statistics as the 2D engine (variance factor, chi-square test,
-  standardized residuals), and gets its own panel, CSV import
+  standardized residuals), and gets its own screen, plot, CSV import
   (`level_observations.csv`: `id,from_point,to_point,value,std_dev,note,enabled`
   — `std_dev` is optional, falling back to the project's own default
   leveling error model, same rule as the 2D engine's own default std_dev

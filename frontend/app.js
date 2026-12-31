@@ -4,9 +4,9 @@
 
 // Single source of truth for the version shown in both the page <title>
 // and the topbar's "#appVersion" span below -- no templating/build step
-// here, so bump this AND desktop/meridian.spec's two "1.7.6" strings
+// here, so bump this AND desktop/meridian.spec's two "1.7.6.1" strings
 // together on every release (see "Build the Mac app" in README.md).
-const MERIDIAN_VERSION = "1.7.6";
+const MERIDIAN_VERSION = "1.7.6.1";
 document.title = `Meridian v${MERIDIAN_VERSION} \u2014 Survey Network Adjustment`;
 document.getElementById("appVersion").textContent = `v${MERIDIAN_VERSION}`;
 
@@ -64,10 +64,11 @@ function buildProjectPayload() {
   };
 }
 
-// Three screens: settings -> import -> network. `settingsNext` is where the
-// settings screen's button leads: back to the network if that is where the
-// user came from, otherwise on to importing.
-const SCREENS = { settings: "startPageWrap", import: "importPage", network: "mainApp" };
+// Four screens: settings -> import -> 2D network or leveling. `settingsNext`
+// is where the settings screen's button leads: back to the 2D network or
+// leveling if that is where the user came from, otherwise on to importing.
+const SCREENS = { settings: "startPageWrap", import: "importPage", network: "mainApp", leveling: "levelPage" };
+const BACK_TO = { network: "← Back to 2D network", leveling: "← Back to leveling" };
 let screen = "settings";
 let settingsNext = "import";
 
@@ -75,9 +76,10 @@ function showScreen(name) {
   if (name === screen) return;
   if (name === "settings") {
     settingsNext = screen;
-    $("startContinueBtn").textContent = screen === "network" ? "← Back to network" : "Continue →";
+    $("startContinueBtn").textContent = BACK_TO[screen] || "Continue →";
   }
   if (screen === "settings") applySettings();
+  else renderPointsTable(); // the 2D and leveling screens show the same points: pick up edits made on the other
   screen = name;
   renderScreen();
   window.scrollTo(0, 0);
@@ -105,7 +107,6 @@ function applySettings() {
 // any setting changed since the last run, run again instead of leaving
 // numbers in the old unit (or confidence level) behind.
 async function rerunIfSettingsChanged() {
-  const mode = plotMode;
   const now = JSON.stringify(allSettings());
   if (state.lastResult && state.lastRunSettings !== now) {
     state.lastResult = null;
@@ -120,7 +121,7 @@ async function rerunIfSettingsChanged() {
     $("levelResultsPanel").hidden = true;
     await runLevelAdjustment();
   }
-  setPlotMode(mode);
+  renderPlot();
 }
 
 function allSettings() {
@@ -218,8 +219,11 @@ renderUnitLabels();
 document.querySelectorAll(".steps button").forEach((b) => b.addEventListener("click", () => showScreen(b.dataset.screen)));
 $("startContinueBtn").addEventListener("click", () => showScreen(settingsNext));
 $("importBackBtn").addEventListener("click", () => showScreen("settings"));
-$("importContinueBtn").addEventListener("click", () => showScreen("network"));
-$("runPanelEditProjectLink").addEventListener("click", () => showScreen("settings"));
+$("importContinueBtn").addEventListener("click", () => {
+  const levelingOnly = state.levelObservations.length && !state.observations.length;
+  showScreen(levelingOnly ? "leveling" : "network");
+});
+document.querySelectorAll(".edit-settings").forEach((b) => b.addEventListener("click", () => showScreen("settings")));
 renderScreen();
 
 // ---------------------------------------------------------------------
@@ -344,13 +348,15 @@ $("sampleBtn").addEventListener("click", async () => {
   const { points_csv, observations_csv } = await resp.json();
   // "Load sample project" replaces the current network, same as before --
   // merging into an empty one reduces to a plain load.
-  state.points = [];
-  state.observations = [];
+  clearNetwork();
   await mergeImport({ points_csv, observations_csv }, "m"); // the sample files are in meters
 });
 
 $("clearBtn").addEventListener("click", () => {
-  if (!okToDiscardLockedRows()) return;
+  if (okToDiscardLockedRows()) clearNetwork();
+});
+
+function clearNetwork() {
   state.points = [];
   state.observations = [];
   state.levelObservations = [];
@@ -371,7 +377,7 @@ $("clearBtn").addEventListener("click", () => {
   renderObsTables();
   renderLevelObsTable();
   renderPlot();
-});
+}
 
 // ---------------------------------------------------------------------
 // Traverse shorthand (one row per station -> expands to normal points/observations)
@@ -484,7 +490,7 @@ function renderTraverseClosure(c) {
   box.innerHTML = cards
     .map(([label, value]) => `<div class="stat-card"><div class="label">${label}</div><div class="value">${value}</div></div>`)
     .join("") +
-    `<p class="hint" style="width:100%">Raw dead-reckoned closure, before any least-squares adjustment -- a quick field-style sanity check only. Run the full adjustment below for the real result (residuals, chi-square, standardized-residual flags).</p>`;
+    `<p class="hint" style="width:100%">Raw dead-reckoned closure, before any least-squares adjustment -- a quick field-style sanity check only. Run the full adjustment for the real result (residuals, chi-square, standardized-residual flags).</p>`;
 }
 
 // ---------------------------------------------------------------------
@@ -628,43 +634,62 @@ function deleteItem(key, item) {
   state[key] = state[key].filter((other) => other !== item);
 }
 
+// The 2D and leveling screens each show the same points, with the columns
+// that matter there.
+const POINT_CELLS = {
+  id: (p) => `<input value="${esc(p.id)}" data-f="id"/>`,
+  northing: (p) => positionInput(p, "northing"),
+  easting: (p) => positionInput(p, "easting"),
+  elevation: (p) => `<input type="number" step="any" value="${showNum(p.elevation)}" data-f="elevation"
+    title="Elevation (Z). Required for a benchmark (Elev. Kind = fixed on the Leveling screen). Never used by the 2D adjustment." placeholder="n/a"/>`,
+  description: (p) => `<input value="${esc(p.description || "")}" data-f="description"/>`,
+  kind: (p) => `<select data-f="kind">
+      <option value="free" ${p.kind === "free" ? "selected" : ""}>free</option>
+      <option value="fixed" ${p.kind === "fixed" ? "selected" : ""}>fixed</option>
+    </select>`,
+  std_dev: (p) => controlStdDevInput("std_dev", p.std_dev, p.kind === "fixed",
+    "Control std dev (constrained adjustment). Leave blank to hold this point exactly. Only applies to fixed points."),
+  elevation_kind: (p) => `<select data-f="elevation_kind" title="Fixed = benchmark. Blank: free if a leveling row uses this point. Independent of Kind on the 2D network screen.">
+      <option value="" ${!p.elevation_kind ? "selected" : ""}>&ndash;</option>
+      <option value="free" ${p.elevation_kind === "free" ? "selected" : ""}>free</option>
+      <option value="fixed" ${p.elevation_kind === "fixed" ? "selected" : ""}>fixed</option>
+    </select>`,
+  elevation_std_dev: (p) => controlStdDevInput("elevation_std_dev", p.elevation_std_dev, p.elevation_kind === "fixed",
+    "Benchmark std dev. Leave blank to hold this benchmark exactly. Only applies when Elev. Kind is fixed."),
+};
+
+function positionInput(p, field) {
+  return `<input type="number" step="any" value="${showNum(p[field])}" data-f="${field}"
+    title="Leave both Northing and Easting blank for a point used only for leveling." placeholder="n/a"/>`;
+}
+
+function controlStdDevInput(field, value, applies, title) {
+  return `<input type="number" step="any" min="0" value="${showNum(value)}" data-f="${field}" title="${title}"
+    placeholder="${applies ? "exact" : "n/a"}" ${applies ? "" : "disabled"}/>`;
+}
+
 function renderPointsTable() {
-  const tbody = $("pointsTable").querySelector("tbody");
+  renderPointRows("pointsTable", ["id", "northing", "easting", "elevation", "description", "kind", "std_dev"]);
+  renderPointRows("levelPointsTable", ["id", "elevation", "elevation_kind", "elevation_std_dev", "description"]);
+}
+
+// Deleting a point removes it from both screens, so say so when the other one uses it.
+function okToDeletePoint(p, tableId) {
+  const usedBy = (rows) => rows.some((o) => p.id && [o.from_point, o.to_point, o.at_point].includes(p.id));
+  const other = tableId === "pointsTable"
+    ? (p.elevation_kind || usedBy(state.levelObservations)) && "leveling network"
+    : (hasPosition(p) || usedBy(state.observations)) && "2D network";
+  return !other || window.confirm(`${p.id || "This point"} is also in the ${other}. Delete it from both?`);
+}
+
+function renderPointRows(tableId, columns) {
+  const tbody = $(tableId).querySelector("tbody");
   tbody.innerHTML = "";
   state.points.forEach((p) => {
     const tr = document.createElement("tr");
-    const isFixed = p.kind === "fixed";
-    const isElevFixed = p.elevation_kind === "fixed";
     tr.innerHTML = `
       ${MOVE_CELL}
-      <td><input value="${esc(p.id)}" data-f="id"/></td>
-      <td><input type="number" step="any" value="${showNum(p.northing)}" data-f="northing"
-            title="Leave blank (both Northing and Easting) for a point used only in the separate Leveling network below -- it needs no horizontal position." placeholder="n/a"/></td>
-      <td><input type="number" step="any" value="${showNum(p.easting)}" data-f="easting"
-            title="Leave blank (both Easting and Northing) for a point used only in the separate Leveling network below -- it needs no horizontal position." placeholder="n/a"/></td>
-      <td><input type="number" step="any" value="${showNum(p.elevation)}" data-f="elevation"
-            title="Elevation (Z). Required if Elev. Kind=fixed; otherwise just stored for reference, never used
-                   by the 2D adjustment." placeholder="n/a"/></td>
-      <td><input value="${esc(p.description || "")}" data-f="description"/></td>
-      <td>
-        <select data-f="kind">
-          <option value="free" ${p.kind === "free" ? "selected" : ""}>free</option>
-          <option value="fixed" ${p.kind === "fixed" ? "selected" : ""}>fixed</option>
-        </select>
-      </td>
-      <td><input type="number" step="any" min="0" value="${showNum(p.std_dev)}" data-f="std_dev"
-            title="Control std dev (constrained adjustment). Leave blank to hold this point exactly. Only applies to fixed points."
-            placeholder="${isFixed ? "exact" : "n/a"}" ${isFixed ? "" : "disabled"}/></td>
-      <td>
-        <select data-f="elevation_kind" title="Vertical control status for the separate leveling adjustment -- independent of Kind. Blank: free if a leveling row uses this point.">
-          <option value="" ${!p.elevation_kind ? "selected" : ""}>&ndash;</option>
-          <option value="free" ${p.elevation_kind === "free" ? "selected" : ""}>free</option>
-          <option value="fixed" ${p.elevation_kind === "fixed" ? "selected" : ""}>fixed</option>
-        </select>
-      </td>
-      <td><input type="number" step="any" min="0" value="${showNum(p.elevation_std_dev)}" data-f="elevation_std_dev"
-            title="Elevation control std dev. Leave blank to hold this benchmark exactly. Only applies to elevation_kind=fixed."
-            placeholder="${isElevFixed ? "exact" : "n/a"}" ${isElevFixed ? "" : "disabled"}/></td>
+      ${columns.map((c) => `<td>${POINT_CELLS[c](p)}</td>`).join("")}
       <td class="row-actions">${LOCK_BUTTON}<button class="row-delete" title="Delete point">&times;</button></td>
     `;
     wireRowMove(tr, p, "points");
@@ -692,6 +717,7 @@ function renderPointsTable() {
       });
     });
     tr.querySelector(".row-delete").addEventListener("click", () => {
+      if (!okToDeletePoint(p, tableId)) return;
       deleteItem("points", p);
       renderPointsTable();
       renderPlot();
@@ -876,13 +902,13 @@ function renderLevelObsTable() {
     const tr = document.createElement("tr");
     tr.innerHTML = `
       ${MOVE_CELL}
+      <td class="use-cell"><input type="checkbox" data-f="enabled" ${o.enabled === false ? "" : "checked"} title="Untick to exclude this observation from the adjustment without deleting it"/></td>
       <td><input value="${esc(o.id)}" data-f="id"/></td>
       <td><input value="${esc(o.from_point)}" data-f="from_point"/></td>
       <td><input value="${esc(o.to_point)}" data-f="to_point"/></td>
       <td><input type="number" step="any" value="${showNum(o.value)}" data-f="value"/></td>
       <td><input type="number" step="any" value="${showNum(o.std_dev)}" data-f="std_dev" placeholder="(project default)"/></td>
       <td><input value="${esc(o.note || "")}" data-f="note"/></td>
-      <td class="use-cell"><input type="checkbox" data-f="enabled" ${o.enabled === false ? "" : "checked"} title="Untick to exclude this observation from the adjustment without deleting it"/></td>
       <td class="row-actions">${LOCK_BUTTON}<button class="row-delete" title="Delete level observation">&times;</button></td>
     `;
     wireRowMove(tr, o, "levelObservations");
@@ -987,7 +1013,7 @@ async function runLevelAdjustment() {
   state.lastLevelReport = body.report;
   state.lastLevelFailure = body.failure;
   renderLevelResults(body.result, body.failure);
-  setPlotMode("level");
+  renderPlot();
 }
 
 function renderLevelResults(result, failure) {
@@ -1010,7 +1036,7 @@ function renderLevelResults(result, failure) {
   }
   $("levelStatsSummary").innerHTML = stats
     .map(([label, value]) => `<div class="stat-card"><div class="label">${label}</div><div class="value">${value}</div></div>`)
-    .join("") + chiSquareNoteHtml(result.chi_square_test, failure);
+    .join("") + chiSquareNoteHtml(result.chi_square_test, failure, "std devs");
 
   renderLevelResultsPointsTable(result);
   renderLevelResultsObsTable(result, failure);
@@ -1083,13 +1109,15 @@ function escHtml(s) {
     .replace(/>/g, "&gt;");
 }
 
-$("addPointBtn").addEventListener("click", () => {
+function addPoint(position) {
   state.points.push({
-    id: `P${state.points.length + 1}`, northing: 0, easting: 0, elevation: null, description: "",
+    id: `P${state.points.length + 1}`, northing: position, easting: position, elevation: null, description: "",
     kind: "free", std_dev: null, elevation_kind: null, elevation_std_dev: null,
   });
   renderPointsTable();
-});
+}
+$("addPointBtn").addEventListener("click", () => addPoint(0));
+$("addLevelPointBtn").addEventListener("click", () => addPoint(null)); // leveling needs no horizontal position
 
 function nextObsId(prefix) {
   return `${prefix}${state.observations.length + 1}`;
@@ -1158,7 +1186,7 @@ async function runAdjustment() {
   state.lastResult = body.result;
   state.lastReport = body.report;
   renderResults(body.result, body.failure);
-  setPlotMode("map");
+  renderPlot();
 }
 
 function renderResults(result, failure) {
@@ -1248,19 +1276,19 @@ function renderResultsObsTable(result, failure) {
 
 // Mirrors engine/report.py's _chi_square_verdict(). "FAILED" alone reads as
 // "something is wrong", but failing low means the data fit better than claimed.
-function chiSquareVerdict(cs) {
+function chiSquareVerdict(cs, scaled = "std devs and ellipses") {
   const range = `Statistic ${fmt(cs.statistic, 2)}, expected between ${fmt(cs.lower_critical, 2)} and ${fmt(cs.upper_critical, 2)}.`;
-  if (cs.passed) return { label: "PASSED", note: `${range} The residuals agree with the std devs you entered, so the std devs and ellipses below are not scaled.` };
+  if (cs.passed) return { label: "PASSED", note: `${range} The residuals agree with the std devs you entered, so the ${scaled} below are not scaled.` };
   if (cs.statistic < cs.lower_critical) {
-    return { label: "FAILED LOW", note: `The std devs and ellipses below are not scaled.` };
+    return { label: "FAILED LOW", note: `The ${scaled} below are not scaled.` };
   }
-  return { label: "FAILED HIGH", note: `The std devs and ellipses below have been scaled up to match.` };
+  return { label: "FAILED HIGH", note: `The ${scaled} below have been scaled up to match.` };
 }
 
 // `failure` is the API's explanation of a failed test, the same text the report shows.
-function chiSquareNoteHtml(cs, failure) {
+function chiSquareNoteHtml(cs, failure, scaled) {
   if (!cs || !cs.applicable) return "";
-  const { note } = chiSquareVerdict(cs);
+  const { note } = chiSquareVerdict(cs, scaled);
   if (!failure || !failure.lines.length) return `<p class="chi-note">${note}</p>`;
   return `<p class="chi-note"><strong>Why the test failed</strong><br>${[...failure.lines, note].map(escHtml).join("<br>")}</p>`;
 }
@@ -1414,19 +1442,6 @@ $("exportReportBtn").addEventListener("click", () => {
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const PLOT_W = 800, PLOT_H = 600;
-const plotView = { scale: 1, tx: 0, ty: 0 };
-
-// "map": points at their Easting/Northing. "level": the leveling network as
-// a diagram, for leveled points that have no horizontal position. Only
-// matters when both have something to show; otherwise the plot shows
-// whichever one does.
-let plotMode = "map";
-
-function setPlotMode(mode) {
-  if (mode !== plotMode) resetPlotView();
-  plotMode = mode;
-  renderPlot();
-}
 
 function hasPosition(p) {
   return p.easting != null && p.northing != null;
@@ -1454,20 +1469,8 @@ function levelEdges() {
 }
 
 function renderPlot() {
-  const edges = levelEdges();
-  const leveled = new Set(edges.flatMap((o) => [o.from_point, o.to_point]));
-  const levelPoints = state.points.filter((p) => p.id && (leveled.has(p.id) || p.elevation_kind));
-  const hasMap = state.points.some(hasPosition);
-  const hasDiagram = levelPoints.some((p) => !hasPosition(p));
-  const mode = hasMap && hasDiagram ? plotMode : hasDiagram ? "level" : "map";
-
-  $("plotModeLabel").hidden = !(hasMap && hasDiagram);
-  $("plotMode").value = mode;
-  $("ellipseControl").hidden = mode === "level";
-  $("arrowControl").hidden = mode === "level"; // the leveling diagram always has arrows
-  $("networkPlot").innerHTML = "";
-  if (mode === "level") renderLevelDiagram(levelPoints, edges);
-  else renderMap(edges);
+  renderMap();
+  renderLevelPlot();
 }
 
 // Spread the points around an oval in table order, starting top left (so
@@ -1499,6 +1502,19 @@ function levelDiagramOrder(ids, edges) {
   return order;
 }
 
+// Easting/Northing -> plot coordinates, fitted inside the margins, north up.
+function fitToPlot(points, marginX, marginY) {
+  const es = points.map((p) => p.easting), ns = points.map((p) => p.northing);
+  const minE = Math.min(...es), minN = Math.min(...ns);
+  const scale = Math.min(
+    (PLOT_W - 2 * marginX) / Math.max(Math.max(...es) - minE, 1e-6),
+    (PLOT_H - 2 * marginY) / Math.max(Math.max(...ns) - minN, 1e-6)
+  );
+  const toScreen = (e, n) => [marginX + (e - minE) * scale, PLOT_H - marginY - (n - minN) * scale];
+  toScreen.scale = scale;
+  return toScreen;
+}
+
 function svgEl(name, attrs, text) {
   const el = document.createElementNS(SVG_NS, name);
   Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, v));
@@ -1506,7 +1522,16 @@ function svgEl(name, attrs, text) {
   return el;
 }
 
-function renderLevelDiagram(points, edges) {
+// Where to draw each leveled point: at its Northing/Easting when they all
+// have one of their own, otherwise spread around an oval.
+function levelPositions(points, edges) {
+  const byId = worldPoints();
+  const placed = points.map((p) => byId[p.id]);
+  const spots = new Set(placed.map((p) => `${p.easting},${p.northing}`));
+  if (placed.every(hasPosition) && spots.size === points.length && points.length > 1) {
+    const toScreen = fitToPlot(placed, 110, 60);
+    return { pos: Object.fromEntries(placed.map((p) => [p.id, toScreen(p.easting, p.northing)])), toScale: true };
+  }
   const n = points.length;
   const start = -Math.PI / 2 - Math.PI / n;
   const pos = {};
@@ -1514,8 +1539,22 @@ function renderLevelDiagram(points, edges) {
     const angle = start + (2 * Math.PI * i) / n;
     pos[id] = [PLOT_W / 2 + 290 * Math.cos(angle), PLOT_H / 2 + 230 * Math.sin(angle)];
   });
+  return { pos, toScale: false };
+}
+
+function renderLevelPlot() {
+  const edges = levelEdges();
+  const leveled = new Set(edges.flatMap((o) => [o.from_point, o.to_point]));
+  const points = state.points.filter((p) => p.id && (leveled.has(p.id) || p.elevation_kind));
+  if (!points.length) {
+    levelPlot.draw(svgEl("text", { x: PLOT_W / 2, y: PLOT_H / 2, "text-anchor": "middle", "font-size": 14, fill: "#5c6b73" },
+      "Add points and leveling rows to see the network here."));
+    setLegend("levelPlotLegend", [], []);
+    return;
+  }
+  const { pos, toScale } = levelPositions(points, edges);
   const suspects = (state.lastLevelFailure && state.lastLevelFailure.suspects) || [];
-  const world = svgEl("g", { id: "worldGroup" });
+  const world = svgEl("g", {});
 
   const seen = {}; // repeated runs between the same two points: spread their labels along the line
   edges.forEach((o) => {
@@ -1564,14 +1603,13 @@ function renderLevelDiagram(points, edges) {
     }
   });
 
-  $("networkPlot").appendChild(world);
-  applyViewTransform();
-  setLegend([
+  levelPlot.draw(world);
+  setLegend("levelPlotLegend", [
     ["Fixed benchmark", "#103049"], ["Free point", "#1b8a8a"],
     ["Leveling run (arrow: From → To)", OBS_COLORS.leveling],
     ...(suspects.length ? [["Likely cause of the failed test", "#b3261e"]] : []),
     ...(edges.some((o) => o.enabled === false) ? [["Not used", UNUSED_COLOR]] : []),
-  ], ["Diagram only: positions are not to scale"]);
+  ], toScale ? [] : ["Diagram only: positions are not to scale"]);
 }
 
 function pointMarker(x, y, fixed) {
@@ -1618,8 +1656,7 @@ function drawAngleArrow(group, [x, y], backsight, foresight, radius, color) {
   }));
 }
 
-function renderMap(edges) {
-  const svg = $("networkPlot");
+function renderMap() {
   const pts = worldPoints();
   // A point used only in the separate Leveling network (no Easting/Northing
   // at all -- see Point.easting in engine/model.py) has no horizontal
@@ -1628,26 +1665,16 @@ function renderMap(edges) {
   // other point.
   const ids = Object.keys(pts).filter((id) => hasPosition(pts[id]));
   if (ids.length === 0) {
+    mapPlot.draw(null);
     renderLegend([]);
     return;
   }
 
-  const W = PLOT_W, H = PLOT_H, MARGIN = 50;
-  const es = ids.map((id) => pts[id].easting);
-  const ns = ids.map((id) => pts[id].northing);
-  const minE = Math.min(...es), maxE = Math.max(...es);
-  const minN = Math.min(...ns), maxN = Math.max(...ns);
-  const spanE = Math.max(maxE - minE, 1e-6);
-  const spanN = Math.max(maxN - minN, 1e-6);
-  const scale = Math.min((W - 2 * MARGIN) / spanE, (H - 2 * MARGIN) / spanN);
-
-  function toScreen(e, n) {
-    return [MARGIN + (e - minE) * scale, H - MARGIN - (n - minN) * scale]; // flip N so north is "up"
-  }
+  const toScreen = fitToPlot(ids.map((id) => pts[id]), 50, 50);
+  const scale = toScreen.scale;
 
   const svgns = SVG_NS;
   const world = document.createElementNS(svgns, "g");
-  world.setAttribute("id", "worldGroup");
 
   // Observation lines (drawn first, under the points).
   const obsGroup = document.createElementNS(svgns, "g");
@@ -1674,16 +1701,6 @@ function renderMap(edges) {
       const nth = (anglesAt[o.from_point] = (anglesAt[o.from_point] || 0) + 1);
       drawAngleArrow(arrows, from, to, foresight, 24 + 8 * (nth - 1), color);
     }
-  });
-  const mapEdges = edges.filter((o) => hasPosition(pts[o.from_point]) && hasPosition(pts[o.to_point]));
-  mapEdges.forEach((o) => {
-    const [x1, y1] = toScreen(pts[o.from_point].easting, pts[o.from_point].northing);
-    const [x2, y2] = toScreen(pts[o.to_point].easting, pts[o.to_point].northing);
-    // Dashed, so a distance measured along the same line still shows through.
-    obsGroup.appendChild(svgEl("line", {
-      x1, y1, x2, y2, stroke: o.enabled === false ? UNUSED_COLOR : OBS_COLORS.leveling,
-      "stroke-width": 1.8, "stroke-dasharray": "6 6",
-    }));
   });
   world.appendChild(obsGroup);
   world.appendChild(arrows);
@@ -1728,28 +1745,26 @@ function renderMap(edges) {
     world.appendChild(g);
   });
 
-  svg.appendChild(world);
-  applyViewTransform();
-  renderLegend(ids.some((id) => pts[id].error_ellipse) ? [`ellipses magnified ${ellipseScale}× relative to the network — not true scale`] : [], mapEdges.length > 0);
+  mapPlot.draw(world);
+  renderLegend(ids.some((id) => pts[id].error_ellipse) ? [`ellipses magnified ${ellipseScale}× relative to the network — not true scale`] : []);
 }
 
 const OBS_COLORS = { distance: "#1b8a8a", azimuth: "#b3261e", angle: "#8a6d1b", leveling: "#6a4fb3" };
 
-function renderLegend(extraNotes, hasLeveling) {
-  setLegend([
+function renderLegend(extraNotes) {
+  setLegend("plotLegend", [
     ["Fixed point", "#103049"],
     ["Free point", "#1b8a8a"],
     ["Distance (From → To)", OBS_COLORS.distance],
     ["Azimuth (From → To)", OBS_COLORS.azimuth],
     ["Angle (backsight → foresight)", OBS_COLORS.angle],
     ...(state.observations.some((o) => o.enabled === false) ? [["Not used", UNUSED_COLOR]] : []),
-    ...(hasLeveling ? [["Leveling run (dashed)", OBS_COLORS.leveling]] : []),
     ["Error ellipse (exaggerated)", "#b3261e"],
   ], extraNotes);
 }
 
-function setLegend(items, extraNotes) {
-  $("plotLegend").innerHTML =
+function setLegend(id, items, extraNotes) {
+  $(id).innerHTML =
     items.map(([label, color]) => `<span class="legend-item"><span class="legend-swatch" style="background:${color}"></span>${label}</span>`).join("") +
     extraNotes.map((n) => `<span class="legend-item">⚠ ${n}</span>`).join("");
 }
@@ -1761,38 +1776,37 @@ $("ellipseScale").addEventListener("input", () => {
 
 // -- pan & zoom ---------------------------------------------------------
 
-function applyViewTransform() {
-  const world = $("networkPlot").querySelector("#worldGroup");
-  if (world) world.setAttribute("transform", `translate(${plotView.tx},${plotView.ty}) scale(${plotView.scale})`);
+function applyView({ svg, view }) {
+  const world = svg.firstElementChild;
+  if (world) world.setAttribute("transform", `translate(${view.tx},${view.ty}) scale(${view.scale})`);
 }
 
-function resetPlotView() {
-  plotView.scale = 1; plotView.tx = 0; plotView.ty = 0;
-  applyViewTransform();
-}
-
-$("showArrows").addEventListener("change", renderPlot);
-$("resetViewBtn").addEventListener("click", resetPlotView);
-$("plotMode").addEventListener("change", (e) => setPlotMode(e.target.value));
-
-(function setupPanZoom() {
-  const svg = $("networkPlot");
+function setupPlot(svgId, resetId) {
+  const svg = $(svgId);
+  const view = { scale: 1, tx: 0, ty: 0 };
+  const plot = {
+    svg, view,
+    draw(world) { svg.replaceChildren(...(world ? [world] : [])); applyView(plot); },
+  };
   let dragging = false, lastX = 0, lastY = 0;
 
+  $(resetId).addEventListener("click", () => {
+    Object.assign(view, { scale: 1, tx: 0, ty: 0 });
+    applyView(plot);
+  });
   svg.addEventListener("wheel", (e) => {
     e.preventDefault();
     const rect = svg.getBoundingClientRect();
-    const mx = (e.clientX - rect.left) / rect.width * 800;
-    const my = (e.clientY - rect.top) / rect.height * 600;
+    const mx = (e.clientX - rect.left) / rect.width * PLOT_W;
+    const my = (e.clientY - rect.top) / rect.height * PLOT_H;
     const factor = e.deltaY < 0 ? 1.1 : 0.9;
-    const newScale = Math.min(Math.max(plotView.scale * factor, 0.2), 20);
+    const newScale = Math.min(Math.max(view.scale * factor, 0.2), 20);
     // Keep the point under the cursor stationary while zooming.
-    plotView.tx = mx - (mx - plotView.tx) * (newScale / plotView.scale);
-    plotView.ty = my - (my - plotView.ty) * (newScale / plotView.scale);
-    plotView.scale = newScale;
-    applyViewTransform();
+    view.tx = mx - (mx - view.tx) * (newScale / view.scale);
+    view.ty = my - (my - view.ty) * (newScale / view.scale);
+    view.scale = newScale;
+    applyView(plot);
   }, { passive: false });
-
   svg.addEventListener("mousedown", (e) => {
     dragging = true; lastX = e.clientX; lastY = e.clientY;
     svg.classList.add("dragging");
@@ -1800,14 +1814,18 @@ $("plotMode").addEventListener("change", (e) => setPlotMode(e.target.value));
   window.addEventListener("mousemove", (e) => {
     if (!dragging) return;
     const rect = svg.getBoundingClientRect();
-    const dx = (e.clientX - lastX) / rect.width * 800;
-    const dy = (e.clientY - lastY) / rect.height * 600;
-    plotView.tx += dx; plotView.ty += dy;
+    view.tx += (e.clientX - lastX) / rect.width * PLOT_W;
+    view.ty += (e.clientY - lastY) / rect.height * PLOT_H;
     lastX = e.clientX; lastY = e.clientY;
-    applyViewTransform();
+    applyView(plot);
   });
   window.addEventListener("mouseup", () => { dragging = false; svg.classList.remove("dragging"); });
-})();
+  return plot;
+}
+
+$("showArrows").addEventListener("change", renderPlot);
+const mapPlot = setupPlot("networkPlot", "resetViewBtn");
+const levelPlot = setupPlot("levelPlot", "resetLevelViewBtn");
 
 // Initial render.
 renderPointsTable();

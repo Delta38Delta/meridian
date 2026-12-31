@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Meridian v1.7.6 &mdash; Survey Network Adjustment</title>
+  <title>Meridian v1.7.6.1 &mdash; Survey Network Adjustment</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -24,14 +24,15 @@
       </div>
     </div>
     <div class="topbar-note">
-      2D horizontal adjustment, separate 1D leveling &middot; <span id="appVersion">v1.7.6</span>
+      2D horizontal adjustment, separate 1D leveling &middot; <span id="appVersion">v1.7.6.1</span>
     </div>
   </header>
 
   <nav class="steps" aria-label="Screens">
     <button type="button" data-screen="settings">1. Settings</button>
     <button type="button" data-screen="import">2. Import</button>
-    <button type="button" data-screen="network">3. Network &amp; results</button>
+    <button type="button" data-screen="network">3. 2D network</button>
+    <button type="button" data-screen="leveling">4. Leveling</button>
   </nav>
 
   <div class="layout" id="startPageWrap">
@@ -82,6 +83,9 @@
       </label>
       <label>Max iterations
         <input type="number" id="projMaxIter" value="20" min="1" max="200" />
+      </label>
+      <label>Flag threshold (StdRes = residual &divide; std dev)
+        <input type="number" id="optFlagThreshold" value="3.0" step="0.1" min="0.5" />
       </label>
     </div>
     <div id="unitNotice" class="unit-notice" role="status" hidden>
@@ -141,7 +145,7 @@
   <div class="layout" id="importPage" hidden>
     <section class="panel" id="importPanel">
       <h2>Import data</h2>
-      <p class="hint">Choose an Excel workbook or CSV files, or skip this and type your data in on the next screen.</p>
+      <p class="hint">Choose an Excel workbook or CSV files, or skip this and type your data in on the 2D network or Leveling screen.</p>
 
       <div class="import-choices">
         <div class="import-choice">
@@ -252,8 +256,6 @@
               <th aria-label="Move"></th>
               <th>ID</th><th>Northing (<span class="linear-unit">m</span>)</th><th>Easting (<span class="linear-unit">m</span>)</th><th>Elevation (<span class="linear-unit">m</span>)</th><th>Description</th><th>Kind</th>
               <th title="Control std dev: only for fixed points, leave blank to hold exactly">Ctrl Std Dev</th>
-              <th title="Vertical control status for the separate leveling adjustment below -- independent of Kind. Blank: free if a leveling row uses this point. Set at least one benchmark to fixed.">Elev. Kind</th>
-              <th title="Elevation control std dev: only for elevation_kind=fixed, leave blank to hold that benchmark exactly">Elev. Ctrl Std</th>
               <th class="row-actions"><button type="button" class="table-lock" hidden></button></th>
             </tr>
           </thead>
@@ -264,11 +266,8 @@
       <p class="hint">
         In every table, drag the dots at the left of a row to move it, and click the lock at the right to stop
         it being changed or deleted. Neither affects the adjustment.
-        Northing/Easting are only needed for a point used in the 2D horizontal
-        network below. A point used only in the separate Leveling network
-        further down (section 3) can leave both blank -- it needs no
-        horizontal position at all. Set <strong>Elev. Kind</strong> to fixed on each
-        benchmark and enter its Elevation; the other leveled points count as free.
+        The Leveling screen uses the same list of points. A point used only for leveling
+        can leave Northing and Easting blank.
       </p>
 
       <h2>Observations</h2>
@@ -356,13 +355,10 @@
     <section class="panel" id="runPanel">
       <h2>2. Run adjustment</h2>
       <div class="options-row">
-        <label>Flag threshold (StdRes = residual &divide; std dev)
-          <input type="number" id="optFlagThreshold" value="3.0" step="0.1" min="0.5" />
-        </label>
         <button id="runBtn" class="btn btn-primary btn-large">Run adjustment</button>
       </div>
-      <p class="hint">Confidence level, chi-square significance, coordinate tolerance and max iterations are set
-        once on the Settings screen (<button id="runPanelEditProjectLink" class="link-btn" type="button">edit</button>).</p>
+      <p class="hint">Confidence level, chi-square significance, coordinate tolerance, max iterations and the flag threshold
+        are set once on the Settings screen (<button class="link-btn edit-settings" type="button">edit</button>).</p>
       <div id="runErrors" class="errors" role="alert"></div>
     </section>
 
@@ -394,35 +390,63 @@
       </div>
     </section>
 
-    <section class="panel" id="levelPanel">
-      <h2>3. Leveling network <span class="muted">(1D differential leveling &mdash; a separate adjustment from the 2D horizontal one above)</span></h2>
-      <p class="hint">
-        In the Points table above, set <code>Elev. Kind</code> to fixed and enter an Elevation for at least one
-        benchmark. Every other point used below counts as free. Height-difference observations go in the table below: one row per
-        leveling run, <code>value</code> = elevation(To) &minus; elevation(From), a REDUCED value (already worked
-        up from backsight/foresight field readings), in your project's linear unit, with <code>std_dev</code> in
-        the same unit &mdash; optional; leave it blank to use the project's default leveling error model instead (set
-        on the Settings screen). level_observations.csv columns: <code>id,from_point,to_point,value,std_dev,note,enabled</code>
-        (<code>std_dev</code> may be a blank column or omitted entirely). This same shape of row (with an added
-        <code>obs_type=delta_z</code> column) can also go in the Observations sheet or CSV on the Import
-        screen, together with the 2D observations.
-      </p>
-      <div class="file-row">
-        <label class="file-label">Level Observations CSV
-          <input type="file" id="levelObsFile" accept=".csv" />
+    <section class="panel" id="plotPanel">
+      <h2>Network plot</h2>
+      <div class="plot-controls">
+        <label>Error ellipse exaggeration
+          <input type="range" id="ellipseScale" min="1" max="2000" value="200" />
+          <span id="ellipseScaleLabel">200&times;</span>
         </label>
-        <button id="levelImportBtn" class="btn btn-primary">Import CSV</button>
+        <label><input type="checkbox" id="showArrows" checked /> Direction arrows</label>
+        <button id="resetViewBtn" class="btn btn-small">Reset view</button>
+        <span class="hint">Scroll to zoom, drag to pan.</span>
       </div>
-      <div id="levelImportErrors" class="errors" role="alert"></div>
+      <div class="plot-wrap">
+        <svg id="networkPlot" class="plot" viewBox="0 0 800 600" preserveAspectRatio="xMidYMid meet"></svg>
+      </div>
+      <div id="plotLegend" class="legend"></div>
+    </section>
+  </main>
 
+  <main class="layout" id="levelPage" hidden>
+    <section class="panel" id="levelPanel">
+      <h2>1. Points <span class="muted">(fixed = benchmark; free = elevation to be worked out)</span></h2>
+      <div class="table-wrap">
+        <table id="levelPointsTable">
+          <thead>
+            <tr>
+              <th aria-label="Move"></th>
+              <th>ID</th><th>Elevation (<span class="linear-unit">m</span>)</th>
+              <th title="Set at least one benchmark to fixed. Blank: free if a leveling row uses this point.">Elev. Kind</th>
+              <th title="Benchmark std dev: only for fixed points. Leave blank to hold the benchmark exactly.">Elev. Ctrl Std (<span class="linear-unit">m</span>)</th>
+              <th>Description</th>
+              <th class="row-actions"><button type="button" class="table-lock" hidden></button></th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <button id="addLevelPointBtn" class="btn btn-small">+ Add point</button>
+      <p class="hint">
+        Set <strong>Elev. Kind</strong> to fixed on each benchmark and enter its Elevation; the other leveled
+        points count as free. This is the same list of points as on the 2D network screen.
+      </p>
+
+      <h2>Leveling observations</h2>
+      <p class="hint">
+        One row per leveling run. <strong>&Delta;Elev</strong> is the elevation of To minus the elevation of From,
+        already worked up from the rod readings. Leave Std dev blank to use the leveling default from the
+        Settings screen.
+      </p>
       <div class="table-wrap">
         <table id="levelObsTable">
           <thead>
             <tr>
               <th aria-label="Move"></th>
+              <th title="Untick to exclude this observation from the adjustment without deleting it">Use</th>
               <th>ID</th><th>From</th><th>To</th><th>&Delta;Elev (<span class="linear-unit">m</span>)</th>
               <th title="How precise you trust this height difference to be, in your project's linear unit -- leave blank to use the project's default leveling error model instead">Std dev (<span class="linear-unit">m</span>)</th><th>Note</th>
-              <th title="Untick to exclude this observation from the adjustment without deleting it">Use</th><th class="row-actions"><button type="button" class="table-lock" hidden></button></th>
+              <th class="row-actions"><button type="button" class="table-lock" hidden></button></th>
             </tr>
           </thead>
           <tbody></tbody>
@@ -430,53 +454,63 @@
       </div>
       <button id="addLevelObsBtn" class="btn btn-small">+ Add level observation</button>
 
+      <details>
+        <summary>Import leveling rows from their own CSV</summary>
+        <p class="hint">
+          Columns: <code>id,from_point,to_point,value,std_dev,note,enabled</code>. <code>std_dev</code> can be blank
+          or left out. The points must already be in the table above. Leveling rows can also come in with everything
+          else on the Import screen, as <code>delta_z</code> rows in the observations.
+        </p>
+        <div class="file-row">
+          <label class="file-label">Level observations CSV
+            <input type="file" id="levelObsFile" accept=".csv" />
+          </label>
+          <button id="levelImportBtn" class="btn btn-primary">Import CSV</button>
+        </div>
+        <div id="levelImportErrors" class="errors" role="alert"></div>
+      </details>
+    </section>
+
+    <section class="panel">
+      <h2>2. Run leveling adjustment</h2>
       <div class="options-row">
         <button id="runLevelBtn" class="btn btn-primary btn-large">Run leveling adjustment</button>
       </div>
+      <p class="hint">Chi-square significance, the default leveling std dev and the flag threshold are set once on
+        the Settings screen (<button class="link-btn edit-settings" type="button">edit</button>).</p>
       <div id="levelRunErrors" class="errors" role="alert"></div>
+    </section>
 
-      <div id="levelResultsPanel" hidden>
-        <h3>Leveling results</h3>
-        <div id="levelStatusBanner"></div>
-        <div id="levelStatsSummary" class="stats-grid"></div>
+    <section class="panel" id="levelResultsPanel" hidden>
+      <h2>Leveling results</h2>
+      <div id="levelStatusBanner"></div>
+      <div id="levelStatsSummary" class="stats-grid"></div>
 
-        <h4>Adjusted elevations</h4>
-        <div class="table-wrap">
-          <table id="levelResultsPointsTable"><thead></thead><tbody></tbody></table>
-        </div>
+      <h3>Adjusted elevations</h3>
+      <div class="table-wrap">
+        <table id="levelResultsPointsTable"><thead></thead><tbody></tbody></table>
+      </div>
 
-        <h4>Observations &amp; residuals</h4>
-        <div class="table-wrap">
-          <table id="levelResultsObsTable"><thead></thead><tbody></tbody></table>
-        </div>
+      <h3>Observations &amp; residuals</h3>
+      <div class="table-wrap">
+        <table id="levelResultsObsTable"><thead></thead><tbody></tbody></table>
+      </div>
 
-        <div class="export-row">
-          <button id="exportLevelReportBtn" class="btn">View full report (print / save)</button>
-        </div>
+      <div class="export-row">
+        <button id="exportLevelReportBtn" class="btn">View full report (print / save)</button>
       </div>
     </section>
 
-    <section class="panel" id="plotPanel">
-      <h2>Network plot</h2>
+    <section class="panel" id="levelPlotPanel">
+      <h2>Leveling network plot</h2>
       <div class="plot-controls">
-        <label id="plotModeLabel" hidden>Show
-          <select id="plotMode">
-            <option value="map">2D network</option>
-            <option value="level">Leveling network</option>
-          </select>
-        </label>
-        <label id="ellipseControl">Error ellipse exaggeration
-          <input type="range" id="ellipseScale" min="1" max="2000" value="200" />
-          <span id="ellipseScaleLabel">200&times;</span>
-        </label>
-        <label id="arrowControl"><input type="checkbox" id="showArrows" checked /> Direction arrows</label>
-        <button id="resetViewBtn" class="btn btn-small">Reset view</button>
+        <button id="resetLevelViewBtn" class="btn btn-small">Reset view</button>
         <span class="hint">Scroll to zoom, drag to pan.</span>
       </div>
       <div class="plot-wrap">
-        <svg id="networkPlot" viewBox="0 0 800 600" preserveAspectRatio="xMidYMid meet"></svg>
+        <svg id="levelPlot" class="plot" viewBox="0 0 800 600" preserveAspectRatio="xMidYMid meet"></svg>
       </div>
-      <div id="plotLegend" class="legend"></div>
+      <div id="levelPlotLegend" class="legend"></div>
     </section>
   </main>
 
