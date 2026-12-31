@@ -11,7 +11,7 @@ any existing product was used.
 
 ![Adjustment results for the sample project](docs/images/results.png)
 
-**Current version: 1.7.3.** It is a personal project that is still being
+**Current version: 1.7.6.** It is a personal project that is still being
 tested: check its results independently before relying on them for real
 work. See [Known limitations](#known-limitations-see-docsenginemd-9-for-the-full-precise-list).
 
@@ -329,8 +329,9 @@ anything?" above.
 * Imported angles and azimuths can be DDD-MM-SS or decimal degrees.
 * CSV import with full row-by-row validation (never silently skips or
   auto-corrects a bad row), editable points/observations tables, manual
-  row add/delete, in all cases backed by the same server-side validation
-  used for CSV import.
+  row add/delete and drag to reorder (order never affects the
+  adjustment), and a lock on each row to prevent accidental changes, in
+  all cases backed by the same server-side validation used for CSV import.
 * Fix/unfix for points (the `kind` = fixed/free dropdown) and a parallel
   enable/disable ("Use" checkbox) for observations: an unticked row is
   kept exactly as entered and shown in every output, but excluded from
@@ -356,9 +357,15 @@ anything?" above.
   global chi-square consistency test, `StdRes` (residual over std dev) with
   configurable flagging threshold.
 * Interactive network plot: fixed vs. free points, observations
-  color-coded by type, error ellipses (with a clearly labelled
+  color-coded by type, arrows for their direction (From → To for distances
+  and azimuths, clockwise from backsight to foresight for angles), error
+  ellipses (with a clearly labelled
   exaggeration factor — they are almost never visible at true scale),
-  pan and zoom. Leveling runs are drawn on it too, as dashed lines where
+  pan and zoom:
+
+  ![Network plot with direction arrows and error ellipses](docs/images/network-plot.png)
+
+  Leveling runs are drawn on it too, as dashed lines where
   the points have a Northing/Easting. Where they don't, the plot shows
   the leveling network as a diagram (not to scale) with each height
   difference, its direction and the adjusted elevations:
@@ -381,7 +388,8 @@ anything?" above.
   observation, with automatic approximate-coordinate computation and
   DDD-MM-SS angle input, plus a raw (pre-least-squares) loop/link closure check —
   see "Traverse shorthand entry & raw closure check" above.
-* A plain-text report (`engine/report.py`) that never describes a
+* A plain-text report (`engine/report.py`) that lists the project settings
+  used, so the run can be reproduced, and never describes a
   non-converged or datum-deficient run as "adjusted coordinates".
 * **Packaged Mac app**: the same engine/API/frontend bundled by PyInstaller
   into a double-clickable `Meridian.app` (native window via pywebview, no

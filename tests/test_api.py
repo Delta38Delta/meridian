@@ -259,3 +259,84 @@ def test_level_network_import_accepts_point_without_elevation_kind():
     )
     assert resp.status_code == 200
     assert [o["id"] for o in resp.json()["new_level_observations"]] == ["d1"]
+
+
+def _settings_section(report):
+    return report.split("-- Project settings --\n")[1].split("\n\n")[0]
+
+
+def test_report_lists_the_settings_the_run_used():
+    body = {
+        "network": {
+            "points": [
+                {"id": "A", "easting": 0, "northing": 0, "kind": "fixed"},
+                {"id": "P", "easting": 100, "northing": 0, "kind": "free"},
+            ],
+            "observations": [
+                {"id": "d", "obs_type": "distance", "from_point": "A", "to_point": "P", "value": 100.0},
+                {"id": "az", "obs_type": "azimuth", "from_point": "A", "to_point": "P", "value": 90.0},
+            ],
+        },
+        "options": {"coord_tol": 0.00001, "max_iterations": 15, "confidence_level": 0.99, "chi_square_significance": 0.90},
+        "project": {
+            "name": "Test", "linear_unit": "ft", "default_distance_std_dev_constant": 0.01,
+            "default_distance_std_dev_ppm": 5, "default_angle_std_dev_arcsec": 3, "default_azimuth_std_dev_arcsec": 4,
+        },
+    }
+    lines = _settings_section(client.post("/api/adjust", json=body).json()["report"]).splitlines()
+    for expected in (
+        "Project: Test", "Linear unit: feet (ft)", "Angles: DDD-MM-SS", "Confidence level (error ellipses): 99%",
+        "Chi-square significance: 90%", "Coordinate tolerance: 0.00001 ft", "Max iterations: 15",
+        "  Direction std dev, single-face: not set", "  Centering/setup error: not set",
+        "  Distance constant: 0.01 ft", "  Distance PPM: 5", "  Angle: 3 arcsec", "  Azimuth: 4 arcsec",
+    ):
+        assert expected in lines
+
+    # The instrument's direction std dev takes over from the flat angle and azimuth defaults.
+    body["project"].update(instrument_direction_std_dev_arcsec=2, instrument_centering_std_dev=0.003)
+    lines = _settings_section(client.post("/api/adjust", json=body).json()["report"]).splitlines()
+    assert "  Angle: 2.82843 arcsec (from the direction std dev)" in lines
+    assert "  Azimuth: 2 arcsec (from the direction std dev)" in lines
+    assert "  Centering/setup error: 0.003 ft" in lines
+
+
+def test_leveling_uses_and_reports_the_chosen_chi_square_significance():
+    body = {
+        "network": {
+            "points": [{"id": "A", "elevation": 1, "elevation_kind": "fixed"}, {"id": "B"}],
+            "observations": [
+                {"id": "L1", "from_point": "A", "to_point": "B", "value": 1.0},
+                {"id": "L2", "from_point": "A", "to_point": "B", "value": 1.004},
+            ],
+        },
+        "options": {"chi_square_significance": 0.90},
+        "project": {"name": "Test", "default_level_std_dev": 0.002},
+    }
+    out = client.post("/api/level_adjust", json=body).json()
+    assert out["result"]["chi_square_test"]["alpha"] == pytest.approx(0.10)
+    section = _settings_section(out["report"])
+    assert "Chi-square significance: 90%" in section
+    assert 'Default std dev, used where a row says "(default)": 0.002 m' in section
+
+
+def test_report_lists_angles_in_at_from_to_order():
+    body = {
+        "network": {
+            "points": [
+                {"id": "STN", "easting": 0, "northing": 0, "kind": "fixed"},
+                {"id": "BS", "easting": 0, "northing": 100, "kind": "fixed"},
+                {"id": "FS", "easting": 100, "northing": 0, "kind": "free"},
+            ],
+            "observations": [
+                {"id": "a1", "obs_type": "angle", "from_point": "STN", "to_point": "BS", "at_point": "FS",
+                 "value": 90.0, "std_dev": 3},
+                {"id": "d1", "obs_type": "distance", "from_point": "STN", "to_point": "FS", "value": 100.0,
+                 "std_dev": 0.01},
+            ],
+        },
+    }
+    report = client.post("/api/adjust", json=body).json()["report"]
+    rows = report.split("-- Input observations --\n")[1].splitlines()[:3]
+    at, from_, to = (rows[0].index(f" {name} ") + 1 for name in ("at", "from", "to"))
+    assert [rows[1][c:c + 8].strip() for c in (at, from_, to)] == ["STN", "BS", "FS"]
+    assert [rows[2][c:c + 8].strip() for c in (at, from_, to)] == ["", "STN", "FS"]

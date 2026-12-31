@@ -10,10 +10,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import numpy as np
+
 from .adjustment import AdjustmentEngine, AdjustmentResult, AdjustmentStatus
 from .leveling import LevelAdjustmentResult, LevelAdjustmentStatus, LevelNetwork
 from .model import Network, ObservationType, PointKind
-from .project import AngularDisplayUnit, LinearUnit, format_dms
+from .project import AngularDisplayUnit, LinearUnit, ProjectSettings, format_dms
 from .stats import ChiSquareTestResult, global_chi_square_test, precision_scale
 
 _OBS_LABEL = {
@@ -47,6 +49,62 @@ def _fmt_obs_value(
     if obs_type != ObservationType.DISTANCE and angular_display_unit == AngularDisplayUnit.DMS:
         return format_dms(value)
     return f"{value:.{digits}f}"
+
+
+def _setting(value: float | None, unit: str = "", note: str = "") -> str:
+    if value is None:
+        return "not set"
+    number = np.format_float_positional(value, precision=6, fractional=False, trim="-")
+    return " ".join(part for part in (number, unit, note) if part)
+
+
+def _heading(project: ProjectSettings) -> list[str]:
+    return [
+        *([f"Project: {project.name}"] if project.name else []),
+        f"Linear unit: {_LINEAR_UNIT_LABEL[project.linear_unit]}",
+    ]
+
+
+def adjustment_settings(project: ProjectSettings, engine: AdjustmentEngine) -> list[str]:
+    """The Settings screen as used for this run, for the top of the 2D report.
+    Without it, a std dev listed as "(default)" could not be reproduced."""
+    unit = project.linear_unit.value
+    direction = project.instrument_direction_std_dev_arcsec
+    angle, azimuth, source = project.default_angle_std_dev_arcsec, project.default_azimuth_std_dev_arcsec, ""
+    if direction is not None:  # takes over from the two flat defaults, see engine/project.py
+        angle, azimuth, source = direction * 2 ** 0.5, direction, "(from the direction std dev)"
+    dms = project.angular_display_unit == AngularDisplayUnit.DMS
+    lines = [
+        "-- Project settings --",
+        *_heading(project),
+        f"Angles: {'DDD-MM-SS' if dms else 'decimal degrees'}",
+        f"Confidence level (error ellipses): {project.confidence_level:.0%}",
+        f"Chi-square significance: {project.chi_square_significance:.0%}",
+        f"Coordinate tolerance: {_setting(engine.coord_tol, unit)}",
+        f"Max iterations: {engine.max_iterations}",
+        "Instrument profile:",
+        f"  Direction std dev, single-face: {_setting(direction, 'arcsec')}",
+        f"  Centering/setup error: {_setting(project.instrument_centering_std_dev, unit)}",
+        'Default std devs, used where a row says "(default)":',
+        f"  Distance constant: {_setting(project.default_distance_std_dev_constant, unit)}",
+        f"  Distance PPM: {_setting(project.default_distance_std_dev_ppm)}",
+        f"  Angle: {_setting(angle, 'arcsec', source)}",
+        f"  Azimuth: {_setting(azimuth, 'arcsec', source)}",
+    ]
+    if project.instrument_centering_std_dev:
+        lines.append("  The centering/setup error is added to each of these.")
+    return lines
+
+
+def level_settings(project: ProjectSettings) -> list[str]:
+    """As adjustment_settings(), with only the settings leveling uses."""
+    return [
+        "-- Project settings --",
+        *_heading(project),
+        f"Chi-square significance: {project.chi_square_significance:.0%}",
+        f'Default std dev, used where a row says "(default)": '
+        f"{_setting(project.default_level_std_dev, project.linear_unit.value)}",
+    ]
 
 
 def _precision_note(result) -> str:
@@ -184,8 +242,10 @@ def generate_report(
     angular_display_unit: AngularDisplayUnit = AngularDisplayUnit.DMS,
     linear_unit: LinearUnit = LinearUnit.METERS,
     explanation: FailureExplanation | None = None,
+    settings: list[str] | None = None,
 ) -> str:
-    """explanation: from explain_adjustment(); worked out here if not given."""
+    """explanation: from explain_adjustment(); worked out here if not given.
+    settings: from adjustment_settings(); replaces the short heading."""
     if explanation is None:
         explanation = explain_adjustment(network, result, angular_display_unit, linear_unit)
     lines: list[str] = []
@@ -194,10 +254,11 @@ def generate_report(
     w("=" * len(title))
     w(title)
     w("=" * len(title))
-    if project_name:
-        w(f"Project: {project_name}")
-    w(f"Linear unit: {_LINEAR_UNIT_LABEL[linear_unit]}")
-    w(f"Angles: {'DDD-MM-SS' if angular_display_unit == AngularDisplayUnit.DMS else 'decimal degrees'}")
+    if settings:
+        lines += settings
+    else:
+        lines += _heading(ProjectSettings(name=project_name, linear_unit=linear_unit))
+        w(f"Angles: {'DDD-MM-SS' if angular_display_unit == AngularDisplayUnit.DMS else 'decimal degrees'}")
     w("")
     w(f"Status: {result.status.value}")
     w(f"Message: {result.message}")
@@ -221,7 +282,7 @@ def generate_report(
     w("")
 
     w("-- Input observations --")
-    w(f"{'id':<15}{'type':<15}{'from':<8}{'to':<8}{'at':<8}{'value':>14}{'std dev':>12}  unit")
+    w(f"{'id':<15}{'type':<15}{'at':<8}{'from':<8}{'to':<8}{'value':>14}{'std dev':>12}  unit")
     for o in network.observations:
         unit = linear_unit.value if o.obs_type == ObservationType.DISTANCE else o.std_dev_unit.value
         value_str = _fmt_obs_value(o.value, o.obs_type, angular_display_unit)
@@ -229,9 +290,14 @@ def generate_report(
         decimals = 7 if unit == "deg" else 4
         std_dev_str = f"{o.std_dev:.{decimals}f}" if o.std_dev is not None else "(default)"
         suffix = "  [DISABLED -- excluded from adjustment]" if not o.enabled else ""
+        # Angles are listed At-From-To (station, backsight, foresight) as on screen
+        # and in Star*Net; Observation holds those as from_point, to_point, at_point.
+        at, from_, to = ("", o.from_point, o.to_point)
+        if o.obs_type == ObservationType.ANGLE:
+            at, from_, to = o.from_point, o.to_point, o.at_point
         w(
-            f"{o.id:<15}{_OBS_LABEL[o.obs_type]:<15}{o.from_point:<8}{o.to_point:<8}"
-            f"{(o.at_point or ''):<8}{value_str:>14}{std_dev_str:>12}  {unit}{suffix}"
+            f"{o.id:<15}{_OBS_LABEL[o.obs_type]:<15}{at:<8}{from_:<8}{to:<8}"
+            f"{value_str:>14}{std_dev_str:>12}  {unit}{suffix}"
         )
     w("")
 
@@ -351,7 +417,7 @@ def generate_report(
         cs = result.chi_square_test
         w("-- Global chi-square consistency test --")
         if cs.applicable:
-            w(f"Statistic (WSS): {cs.statistic:.6f}, dof={cs.degrees_of_freedom}, alpha={cs.alpha}")
+            w(f"Statistic (WSS): {cs.statistic:.6f}, dof={cs.degrees_of_freedom}, alpha={cs.alpha:g}")
             w(f"Acceptance interval: [{cs.lower_critical:.4f}, {cs.upper_critical:.4f}]")
             w(f"Result: {_chi_square_verdict(cs)}")
         else:
@@ -376,12 +442,14 @@ def generate_level_report(
     project_name: str = "",
     linear_unit: LinearUnit = LinearUnit.METERS,
     explanation: FailureExplanation | None = None,
+    settings: list[str] | None = None,
 ) -> str:
     """Report for the separate 1D differential-leveling adjustment
     (engine/leveling.py) -- same traceability intent as generate_report
     above, reshaped for a single scalar unknown (elevation) per point
     instead of (E, N), and with no iteration/convergence history (this
-    solve is exactly linear, not iterative -- see leveling.py)."""
+    solve is exactly linear, not iterative -- see leveling.py).
+    settings: from level_settings(); replaces the short heading."""
     if explanation is None:
         explanation = explain_level_adjustment(result, linear_unit)
     lines: list[str] = []
@@ -390,9 +458,7 @@ def generate_level_report(
     w("=" * len(title))
     w(title)
     w("=" * len(title))
-    if project_name:
-        w(f"Project: {project_name}")
-    w(f"Linear unit: {_LINEAR_UNIT_LABEL[linear_unit]}")
+    lines += settings or _heading(ProjectSettings(name=project_name, linear_unit=linear_unit))
     w("")
     w(f"Status: {result.status.value}")
     w(f"Message: {result.message}")
@@ -512,7 +578,7 @@ def generate_level_report(
         cs = result.chi_square_test
         w("-- Global chi-square consistency test --")
         if cs.applicable:
-            w(f"Statistic (WSS): {cs.statistic:.6f}, dof={cs.degrees_of_freedom}, alpha={cs.alpha}")
+            w(f"Statistic (WSS): {cs.statistic:.6f}, dof={cs.degrees_of_freedom}, alpha={cs.alpha:g}")
             w(f"Acceptance interval: [{cs.lower_critical:.4f}, {cs.upper_critical:.4f}]")
             w(f"Result: {_chi_square_verdict(cs)}")
         else:

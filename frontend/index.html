@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Meridian v1.7.3 &mdash; Survey Network Adjustment</title>
+  <title>Meridian v1.7.6 &mdash; Survey Network Adjustment</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -24,7 +24,7 @@
       </div>
     </div>
     <div class="topbar-note">
-      2D horizontal adjustment, separate 1D leveling &middot; <span id="appVersion">v1.7.3</span>
+      2D horizontal adjustment, separate 1D leveling &middot; <span id="appVersion">v1.7.6</span>
     </div>
   </header>
 
@@ -249,11 +249,12 @@
         <table id="pointsTable">
           <thead>
             <tr>
+              <th aria-label="Move"></th>
               <th>ID</th><th>Northing (<span class="linear-unit">m</span>)</th><th>Easting (<span class="linear-unit">m</span>)</th><th>Elevation (<span class="linear-unit">m</span>)</th><th>Description</th><th>Kind</th>
               <th title="Control std dev: only for fixed points, leave blank to hold exactly">Ctrl Std Dev</th>
               <th title="Vertical control status for the separate leveling adjustment below -- independent of Kind. Blank: free if a leveling row uses this point. Set at least one benchmark to fixed.">Elev. Kind</th>
               <th title="Elevation control std dev: only for elevation_kind=fixed, leave blank to hold that benchmark exactly">Elev. Ctrl Std</th>
-              <th></th>
+              <th class="row-actions"><button type="button" class="table-lock" hidden></button></th>
             </tr>
           </thead>
           <tbody></tbody>
@@ -261,6 +262,8 @@
       </div>
       <button id="addPointBtn" class="btn btn-small">+ Add point</button>
       <p class="hint">
+        In every table, drag the dots at the left of a row to move it, and click the lock at the right to stop
+        it being changed or deleted. Neither affects the adjustment.
         Northing/Easting are only needed for a point used in the 2D horizontal
         network below. A point used only in the separate Leveling network
         further down (section 3) can leave both blank -- it needs no
@@ -288,6 +291,7 @@
         <table id="angleObsTable">
           <thead>
             <tr>
+              <th aria-label="Move"></th>
               <th title="Untick to exclude this observation from the adjustment without deleting it">Use</th>
               <th title="A short name you pick for this row (e.g. a1) -- just a label, it has no effect on the adjustment">ID</th>
               <th title="The station the instrument was set up on -- where the angle was turned">At</th>
@@ -295,7 +299,7 @@
               <th title="The foresight -- the point sighted after turning the angle from the backsight">To</th>
               <th title="The angle actually measured in the field, before any adjustment -- accepts DDD-MM-SS (163-59-30) or a plain decimal degree">Angle (<span class="angular-unit">DDD-MM-SS</span>)</th>
               <th title="How precise you trust this angle to be (one standard deviation), always in arcseconds -- leave blank to use the project's default error model instead">Std dev (arcsec)</th>
-              <th title="Optional note for your own reference -- never read by the adjustment">Note</th><th></th>
+              <th title="Optional note for your own reference -- never read by the adjustment">Note</th><th class="row-actions"><button type="button" class="table-lock" hidden></button></th>
             </tr>
           </thead>
           <tbody></tbody>
@@ -308,13 +312,14 @@
         <table id="distanceObsTable">
           <thead>
             <tr>
+              <th aria-label="Move"></th>
               <th title="Untick to exclude this observation from the adjustment without deleting it">Use</th>
               <th title="A short name you pick for this row (e.g. d1) -- just a label, it has no effect on the adjustment">ID</th>
               <th title="The station the measurement was taken from">From</th>
               <th title="The point measured to">To</th>
               <th title="The distance actually measured in the field, before any adjustment, in your project's linear unit">Distance (<span class="linear-unit">m</span>)</th>
               <th title="How precise you trust this distance to be (one standard deviation, in your project's linear unit) -- leave blank to use the project's default error model instead">Std dev (<span class="linear-unit">m</span>)</th>
-              <th title="Optional note for your own reference -- never read by the adjustment">Note</th><th></th>
+              <th title="Optional note for your own reference -- never read by the adjustment">Note</th><th class="row-actions"><button type="button" class="table-lock" hidden></button></th>
             </tr>
           </thead>
           <tbody></tbody>
@@ -332,13 +337,14 @@
         <table id="azimuthObsTable">
           <thead>
             <tr>
+              <th aria-label="Move"></th>
               <th title="Untick to exclude this observation from the adjustment without deleting it">Use</th>
               <th title="A short name you pick for this row (e.g. az1) -- just a label, it has no effect on the adjustment">ID</th>
               <th title="The station the measurement was taken from">From</th>
               <th title="The point measured to">To</th>
               <th title="The azimuth actually measured in the field, before any adjustment -- accepts DDD-MM-SS (036-52-12) or a plain decimal degree">Azimuth (<span class="angular-unit">DDD-MM-SS</span>)</th>
               <th title="How precise you trust this azimuth to be (one standard deviation), always in arcseconds -- leave blank to use the project's default error model instead">Std dev (arcsec)</th>
-              <th title="Optional note for your own reference -- never read by the adjustment">Note</th><th></th>
+              <th title="Optional note for your own reference -- never read by the adjustment">Note</th><th class="row-actions"><button type="button" class="table-lock" hidden></button></th>
             </tr>
           </thead>
           <tbody></tbody>
@@ -356,7 +362,7 @@
         <button id="runBtn" class="btn btn-primary btn-large">Run adjustment</button>
       </div>
       <p class="hint">Confidence level, chi-square significance, coordinate tolerance and max iterations are set
-        once on the project settings page (<button id="runPanelEditProjectLink" class="link-btn" type="button">edit</button>).</p>
+        once on the Settings screen (<button id="runPanelEditProjectLink" class="link-btn" type="button">edit</button>).</p>
       <div id="runErrors" class="errors" role="alert"></div>
     </section>
 
@@ -413,9 +419,10 @@
         <table id="levelObsTable">
           <thead>
             <tr>
+              <th aria-label="Move"></th>
               <th>ID</th><th>From</th><th>To</th><th>&Delta;Elev (<span class="linear-unit">m</span>)</th>
               <th title="How precise you trust this height difference to be, in your project's linear unit -- leave blank to use the project's default leveling error model instead">Std dev (<span class="linear-unit">m</span>)</th><th>Note</th>
-              <th title="Untick to exclude this observation from the adjustment without deleting it">Use</th><th></th>
+              <th title="Untick to exclude this observation from the adjustment without deleting it">Use</th><th class="row-actions"><button type="button" class="table-lock" hidden></button></th>
             </tr>
           </thead>
           <tbody></tbody>
@@ -462,6 +469,7 @@
           <input type="range" id="ellipseScale" min="1" max="2000" value="200" />
           <span id="ellipseScaleLabel">200&times;</span>
         </label>
+        <label id="arrowControl"><input type="checkbox" id="showArrows" checked /> Direction arrows</label>
         <button id="resetViewBtn" class="btn btn-small">Reset view</button>
         <span class="hint">Scroll to zoom, drag to pan.</span>
       </div>
@@ -473,9 +481,9 @@
   </main>
 
   <footer class="footer">
-    Meridian v1 &mdash; 2D horizontal adjustment, plus a separate 1D differential-leveling adjustment.
-    A combined 3D adjustment, GNSS vectors, instrument/target heights, distance reductions, and
-    instrument error models are not implemented in this version.
+    Meridian does 2D horizontal adjustment and separate 1D leveling. It does not do combined 3D
+    adjustment, GNSS vectors, instrument or target heights, distance reductions, or systematic
+    instrument corrections.
   </footer>
 
   <script type="module" src="app.js"></script>

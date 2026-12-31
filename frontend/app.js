@@ -4,9 +4,9 @@
 
 // Single source of truth for the version shown in both the page <title>
 // and the topbar's "#appVersion" span below -- no templating/build step
-// here, so bump this AND desktop/meridian.spec's two "1.7.3" strings
+// here, so bump this AND desktop/meridian.spec's two "1.7.6" strings
 // together on every release (see "Build the Mac app" in README.md).
-const MERIDIAN_VERSION = "1.7.3";
+const MERIDIAN_VERSION = "1.7.6";
 document.title = `Meridian v${MERIDIAN_VERSION} \u2014 Survey Network Adjustment`;
 document.getElementById("appVersion").textContent = `v${MERIDIAN_VERSION}`;
 
@@ -29,7 +29,7 @@ const state = {
 const $ = (id) => document.getElementById(id);
 
 // ---------------------------------------------------------------------
-// Project settings (start page) -- set once, sent with every adjustment
+// Project settings (Settings screen) -- set once, sent with every adjustment
 // run (2D and leveling). The inputs stay in the DOM across show/hide
 // (see showScreen below), so there is no separate copy of
 // this in `state` to keep in sync -- it's read straight from the DOM.
@@ -335,6 +335,7 @@ $("importBtn").addEventListener("click", async () => {
 });
 
 $("sampleBtn").addEventListener("click", async () => {
+  if (!okToDiscardLockedRows()) return;
   const resp = await fetch("/api/example");
   if (!resp.ok) {
     showImportErrors(["Could not load the bundled sample project."]);
@@ -349,6 +350,7 @@ $("sampleBtn").addEventListener("click", async () => {
 });
 
 $("clearBtn").addEventListener("click", () => {
+  if (!okToDiscardLockedRows()) return;
   state.points = [];
   state.observations = [];
   state.levelObservations = [];
@@ -489,14 +491,152 @@ function renderTraverseClosure(c) {
 // Editable points / observations tables
 // ---------------------------------------------------------------------
 
+// ---------------------------------------------------------------------
+// Moving rows. Each row has a handle to drag, or to move with the up and
+// down arrow keys. Order never affects an adjustment, only how the rows
+// are listed in the tables, results and reports. The rows around the moved
+// one are shifted, never the moved row itself, so it keeps the pointer,
+// the focus and anything typed into it.
+// ---------------------------------------------------------------------
+
+const MOVE_CELL = `<td class="move-cell"><button type="button" class="row-move" aria-label="Move row"
+  title="Drag to move this row, or click it and press the up or down arrow key">&#10303;</button></td>`;
+const rowItems = new WeakMap(); // table row -> its entry in state
+
+function saveRowOrder(tbody, key) {
+  const order = [...tbody.rows].map((row) => rowItems.get(row));
+  const inTable = new Set(order);
+  let next = 0; // the observation tables share one list, so refill only this table's places in it
+  state[key] = state[key].map((item) => (inTable.has(item) ? order[next++] : item));
+  renderPlot();
+}
+
+function wireRowMove(tr, item, key) {
+  rowItems.set(tr, item);
+  const handle = tr.querySelector(".row-move");
+
+  handle.addEventListener("keydown", (e) => {
+    const up = e.key === "ArrowUp";
+    if (!up && e.key !== "ArrowDown") return;
+    e.preventDefault();
+    const other = up ? tr.previousElementSibling : tr.nextElementSibling;
+    if (!other) return;
+    if (up) tr.after(other); else tr.before(other);
+    saveRowOrder(tr.parentElement, key);
+    tr.scrollIntoView({ block: "nearest" });
+  });
+
+  handle.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    handle.focus();
+    const tbody = tr.parentElement;
+    const before = [...tbody.rows];
+    const startY = e.clientY;
+    let y = startY;
+    let frame;
+    const middle = (row) => { const r = row.getBoundingClientRect(); return r.top + r.height / 2; };
+    const step = () => {
+      if (y < Math.min(50, startY)) window.scrollBy(0, -10);
+      else if (y > Math.max(window.innerHeight - 50, startY)) window.scrollBy(0, 10);
+      while (tr.previousElementSibling && y < middle(tr.previousElementSibling)) tr.after(tr.previousElementSibling);
+      while (tr.nextElementSibling && y > middle(tr.nextElementSibling)) tr.before(tr.nextElementSibling);
+      frame = requestAnimationFrame(step);
+    };
+    const move = (ev) => { y = ev.clientY; };
+    const finish = (keep) => {
+      cancelAnimationFrame(frame);
+      stop.abort();
+      tr.classList.remove("row-moving");
+      document.body.classList.remove("moving-row");
+      if (!keep) tbody.append(...before);
+      else if (before.some((row, i) => row !== tbody.rows[i])) saveRowOrder(tbody, key);
+    };
+    const stop = new AbortController();
+    const on = (type, fn) => window.addEventListener(type, fn, { signal: stop.signal });
+    on("pointermove", move);
+    on("pointerup", (ev) => { y = ev.clientY; cancelAnimationFrame(frame); step(); finish(true); });
+    on("pointercancel", () => finish(false));
+    on("keydown", (ev) => { if (ev.key === "Escape") finish(false); });
+    tr.classList.add("row-moving");
+    document.body.classList.add("moving-row");
+    step();
+  });
+}
+
+// ---------------------------------------------------------------------
+// Locking rows. A locked row can't be edited, unticked or deleted until it
+// is unlocked. It is still used in the adjustment and can still be moved.
+// The lock is only a guard in this window: it is never sent to the engine.
+// ---------------------------------------------------------------------
+
+const LOCK_BUTTON = `<button type="button" class="row-lock"></button>`;
+const lockIcon = (locked) => `<svg viewBox="0 0 16 16" aria-hidden="true">
+  <path d="M5 7V5a3 3 0 0 1 ${locked ? "6 0v2" : "5.8-1"}" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <rect x="3" y="7" width="10" height="7" rx="1.5" fill="${locked ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.5"/></svg>`;
+
+function showLock(button, locked, title) {
+  button.innerHTML = lockIcon(locked);
+  button.title = title;
+  button.setAttribute("aria-label", title);
+  button.setAttribute("aria-pressed", String(locked));
+}
+
+function showRowLock(tr) {
+  const locked = !!rowItems.get(tr).locked;
+  tr.classList.toggle("row-locked", locked);
+  tr.querySelectorAll("[data-f]").forEach((el) => { el.disabled = locked || el.hasAttribute("data-unused"); });
+  tr.querySelector(".row-delete").disabled = locked;
+  showLock(tr.querySelector(".row-lock"), locked, locked ? "Unlock this row" : "Lock this row so it can't be changed or deleted");
+}
+
+function wireRowLock(tr, item) {
+  // Fields that don't apply to this row are already disabled; unlocking must not enable them.
+  tr.querySelectorAll("[data-f]:disabled").forEach((el) => el.setAttribute("data-unused", ""));
+  showRowLock(tr);
+  tr.querySelector(".row-lock").addEventListener("click", () => {
+    item.locked = !item.locked;
+    showRowLock(tr);
+    showTableLock(tr.closest("table"));
+  });
+}
+
+const allLocked = (rows) => rows.length > 0 && rows.every((row) => rowItems.get(row).locked);
+
+function showTableLock(table) {
+  const rows = [...table.tBodies[0].rows];
+  const locked = allLocked(rows);
+  const button = table.querySelector(".table-lock");
+  button.hidden = !rows.length;
+  showLock(button, locked, locked ? "Unlock every row in this table" : "Lock every row in this table");
+}
+
+document.querySelectorAll(".table-lock").forEach((button) => button.addEventListener("click", () => {
+  const table = button.closest("table");
+  const rows = [...table.tBodies[0].rows];
+  const locked = !allLocked(rows);
+  rows.forEach((row) => { rowItems.get(row).locked = locked; showRowLock(row); });
+  showTableLock(table);
+}));
+
+function okToDiscardLockedRows() {
+  const locked = [...state.points, ...state.observations, ...state.levelObservations].filter((item) => item.locked).length;
+  return !locked || window.confirm(`${locked} locked ${locked === 1 ? "row" : "rows"} will be removed too. Continue?`);
+}
+
+function deleteItem(key, item) {
+  state[key] = state[key].filter((other) => other !== item);
+}
+
 function renderPointsTable() {
   const tbody = $("pointsTable").querySelector("tbody");
   tbody.innerHTML = "";
-  state.points.forEach((p, idx) => {
+  state.points.forEach((p) => {
     const tr = document.createElement("tr");
     const isFixed = p.kind === "fixed";
     const isElevFixed = p.elevation_kind === "fixed";
     tr.innerHTML = `
+      ${MOVE_CELL}
       <td><input value="${esc(p.id)}" data-f="id"/></td>
       <td><input type="number" step="any" value="${showNum(p.northing)}" data-f="northing"
             title="Leave blank (both Northing and Easting) for a point used only in the separate Leveling network below -- it needs no horizontal position." placeholder="n/a"/></td>
@@ -525,8 +665,10 @@ function renderPointsTable() {
       <td><input type="number" step="any" min="0" value="${showNum(p.elevation_std_dev)}" data-f="elevation_std_dev"
             title="Elevation control std dev. Leave blank to hold this benchmark exactly. Only applies to elevation_kind=fixed."
             placeholder="${isElevFixed ? "exact" : "n/a"}" ${isElevFixed ? "" : "disabled"}/></td>
-      <td><button class="row-delete" title="Delete point">&times;</button></td>
+      <td class="row-actions">${LOCK_BUTTON}<button class="row-delete" title="Delete point">&times;</button></td>
     `;
+    wireRowMove(tr, p, "points");
+    wireRowLock(tr, p);
     tr.querySelectorAll("[data-f]").forEach((el) => {
       el.addEventListener("change", (e) => {
         const f = e.target.dataset.f;
@@ -550,12 +692,13 @@ function renderPointsTable() {
       });
     });
     tr.querySelector(".row-delete").addEventListener("click", () => {
-      state.points.splice(idx, 1);
+      deleteItem("points", p);
       renderPointsTable();
       renderPlot();
     });
     tbody.appendChild(tr);
   });
+  showTableLock(tbody.parentElement);
 }
 
 // Decimal degrees <-> "DDD-MM-SS.ss" (degrees zero-padded to 3 digits,
@@ -617,11 +760,12 @@ function obsAngleFieldIsDms() {
 // everywhere; `fields` supplies the type-specific cells in between.
 function obsRowHtml(o, fields) {
   return `
+    ${MOVE_CELL}
     <td class="use-cell"><input type="checkbox" data-f="enabled" ${o.enabled === false ? "" : "checked"} title="Untick to exclude this observation from the adjustment without deleting it"/></td>
     <td><input value="${esc(o.id)}" data-f="id"/></td>
     ${fields}
     <td><input value="${esc(o.note || "")}" data-f="note"/></td>
-    <td><button class="row-delete" title="Delete observation">&times;</button></td>
+    <td class="row-actions">${LOCK_BUTTON}<button class="row-delete" title="Delete observation">&times;</button></td>
   `;
 }
 
@@ -642,7 +786,9 @@ function withArcsecStdDev(o) {
   return { ...o, std_dev, std_dev_unit: "sec" };
 }
 
-function wireObsRow(tr, o, idx, { angleValue = false } = {}) {
+function wireObsRow(tr, o, { angleValue = false } = {}) {
+  wireRowMove(tr, o, "observations");
+  wireRowLock(tr, o);
   if (o.enabled === false) tr.classList.add("obs-disabled");
   tr.querySelectorAll("[data-f]").forEach((el) => {
     el.addEventListener("change", (e) => {
@@ -668,11 +814,13 @@ function wireObsRow(tr, o, idx, { angleValue = false } = {}) {
         o[f] = e.target.value;
       }
       if (f === "enabled") renderObsTables(); // toggle disabled-row styling
+      renderPlot();
     });
   });
   tr.querySelector(".row-delete").addEventListener("click", () => {
-    state.observations.splice(idx, 1);
+    deleteItem("observations", o);
     renderObsTables();
+    renderPlot();
   });
 }
 
@@ -682,7 +830,7 @@ function renderObsTables() {
   const azBody = $("azimuthObsTable").querySelector("tbody");
   angleBody.innerHTML = ""; distBody.innerHTML = ""; azBody.innerHTML = "";
 
-  state.observations.forEach((o, idx) => {
+  state.observations.forEach((o) => {
     const tr = document.createElement("tr");
     if (o.obs_type === "angle") {
       tr.innerHTML = obsRowHtml(o, `
@@ -692,7 +840,7 @@ function renderObsTables() {
         <td>${obsAngleValueCell(o)}</td>
         <td><input type="number" step="any" value="${showNum(o.std_dev)}" data-f="std_dev" placeholder="(project default)"/></td>
       `);
-      wireObsRow(tr, o, idx, { angleValue: true });
+      wireObsRow(tr, o, { angleValue: true });
       angleBody.appendChild(tr);
     } else if (o.obs_type === "distance") {
       tr.innerHTML = obsRowHtml(o, `
@@ -701,7 +849,7 @@ function renderObsTables() {
         <td><input type="number" step="any" value="${showNum(o.value)}" data-f="value"/></td>
         <td><input type="number" step="any" value="${showNum(o.std_dev)}" data-f="std_dev" placeholder="(project default)"/></td>
       `);
-      wireObsRow(tr, o, idx);
+      wireObsRow(tr, o);
       distBody.appendChild(tr);
     } else { // azimuth
       tr.innerHTML = obsRowHtml(o, `
@@ -710,10 +858,11 @@ function renderObsTables() {
         <td>${obsAngleValueCell(o)}</td>
         <td><input type="number" step="any" value="${showNum(o.std_dev)}" data-f="std_dev" placeholder="(project default)"/></td>
       `);
-      wireObsRow(tr, o, idx, { angleValue: true });
+      wireObsRow(tr, o, { angleValue: true });
       azBody.appendChild(tr);
     }
   });
+  [angleBody, distBody, azBody].forEach((body) => showTableLock(body.parentElement));
 }
 
 // ---------------------------------------------------------------------
@@ -723,9 +872,10 @@ function renderObsTables() {
 function renderLevelObsTable() {
   const tbody = $("levelObsTable").querySelector("tbody");
   tbody.innerHTML = "";
-  state.levelObservations.forEach((o, idx) => {
+  state.levelObservations.forEach((o) => {
     const tr = document.createElement("tr");
     tr.innerHTML = `
+      ${MOVE_CELL}
       <td><input value="${esc(o.id)}" data-f="id"/></td>
       <td><input value="${esc(o.from_point)}" data-f="from_point"/></td>
       <td><input value="${esc(o.to_point)}" data-f="to_point"/></td>
@@ -733,8 +883,10 @@ function renderLevelObsTable() {
       <td><input type="number" step="any" value="${showNum(o.std_dev)}" data-f="std_dev" placeholder="(project default)"/></td>
       <td><input value="${esc(o.note || "")}" data-f="note"/></td>
       <td class="use-cell"><input type="checkbox" data-f="enabled" ${o.enabled === false ? "" : "checked"} title="Untick to exclude this observation from the adjustment without deleting it"/></td>
-      <td><button class="row-delete" title="Delete level observation">&times;</button></td>
+      <td class="row-actions">${LOCK_BUTTON}<button class="row-delete" title="Delete level observation">&times;</button></td>
     `;
+    wireRowMove(tr, o, "levelObservations");
+    wireRowLock(tr, o);
     if (o.enabled === false) tr.classList.add("obs-disabled");
     tr.querySelectorAll("[data-f]").forEach((el) => {
       el.addEventListener("change", (e) => {
@@ -749,11 +901,12 @@ function renderLevelObsTable() {
       });
     });
     tr.querySelector(".row-delete").addEventListener("click", () => {
-      state.levelObservations.splice(idx, 1);
+      deleteItem("levelObservations", o);
       renderLevelObsTable();
     });
     tbody.appendChild(tr);
   });
+  showTableLock(tbody.parentElement);
   renderPlot();
 }
 
@@ -806,6 +959,7 @@ async function runLevelAdjustment() {
       points: existingPointsPayload(),
       observations: existingLevelObservationsPayload(),
     },
+    options: buildOptionsPayload(),
     project: buildProjectPayload(),
   };
   state.lastLevelRunSettings = JSON.stringify(allSettings());
@@ -1310,6 +1464,7 @@ function renderPlot() {
   $("plotModeLabel").hidden = !(hasMap && hasDiagram);
   $("plotMode").value = mode;
   $("ellipseControl").hidden = mode === "level";
+  $("arrowControl").hidden = mode === "level"; // the leveling diagram always has arrows
   $("networkPlot").innerHTML = "";
   if (mode === "level") renderLevelDiagram(levelPoints, edges);
   else renderMap(edges);
@@ -1366,7 +1521,7 @@ function renderLevelDiagram(points, edges) {
   edges.forEach((o) => {
     const [x1, y1] = pos[o.from_point], [x2, y2] = pos[o.to_point];
     const off = o.enabled === false;
-    const color = off ? "#9aa5ad" : suspects.includes(o.id) ? "#b3261e" : OBS_COLORS.leveling;
+    const color = off ? UNUSED_COLOR : suspects.includes(o.id) ? "#b3261e" : OBS_COLORS.leveling;
     const line = { x1, y1, x2, y2, stroke: color, "stroke-width": color === "#b3261e" ? 3 : 1.6 };
     if (off) line["stroke-dasharray"] = "5 5";
     world.appendChild(svgEl("line", line));
@@ -1415,7 +1570,7 @@ function renderLevelDiagram(points, edges) {
     ["Fixed benchmark", "#103049"], ["Free point", "#1b8a8a"],
     ["Leveling run (arrow: From → To)", OBS_COLORS.leveling],
     ...(suspects.length ? [["Likely cause of the failed test", "#b3261e"]] : []),
-    ...(edges.some((o) => o.enabled === false) ? [["Not used", "#9aa5ad"]] : []),
+    ...(edges.some((o) => o.enabled === false) ? [["Not used", UNUSED_COLOR]] : []),
   ], ["Diagram only: positions are not to scale"]);
 }
 
@@ -1423,6 +1578,44 @@ function pointMarker(x, y, fixed) {
   return fixed
     ? svgEl("rect", { x: x - 5, y: y - 5, width: 10, height: 10, fill: "#103049" })
     : svgEl("circle", { cx: x, cy: y, r: 4, fill: "#1b8a8a" });
+}
+
+const UNUSED_COLOR = "#9aa5ad";
+
+// Arrowhead part way along a sight, pointing From -> To.
+function drawLineArrow(group, [x1, y1], [x2, y2], along, color) {
+  const length = Math.hypot(x2 - x1, y2 - y1);
+  if (length < 1) return;
+  const size = Math.min(1, length / 80);
+  const deg = (Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI;
+  group.appendChild(svgEl("path", {
+    d: "M6,0 L-5,-4 L-5,4 Z", fill: color,
+    transform: `translate(${x1 + (x2 - x1) * along},${y1 + (y2 - y1) * along}) rotate(${deg}) scale(${size})`,
+  }));
+}
+
+// Curved arrow around the station, clockwise from backsight to foresight.
+// Screen y runs down, so an increasing screen angle is clockwise.
+function drawAngleArrow(group, [x, y], backsight, foresight, radius, color) {
+  const legs = [backsight, foresight].map(([px, py]) => Math.hypot(px - x, py - y));
+  const r = Math.min(radius, 0.4 * Math.min(...legs));
+  if (r < 2) return;
+  const start = Math.atan2(backsight[1] - y, backsight[0] - x);
+  const end = Math.atan2(foresight[1] - y, foresight[0] - x);
+  const turn = (end - start + 4 * Math.PI) % (2 * Math.PI);
+  const head = Math.min(8, r / 2, r * turn * 0.6); // arrowhead length, measured along the arc
+  if (head < 0.5) return;
+  const at = (a) => `${x + r * Math.cos(a)},${y + r * Math.sin(a)}`;
+  const base = start + turn - head / r;
+  group.appendChild(svgEl("path", {
+    d: `M${at(start)} A${r},${r} 0 ${base - start > Math.PI ? 1 : 0} 1 ${at(base)}`,
+    fill: "none", stroke: color, "stroke-width": 1.4,
+  }));
+  const deg = ((start + turn - head / (2 * r)) * 180) / Math.PI + 90;
+  group.appendChild(svgEl("path", {
+    d: `M0,0 L${-head},${-head * 0.45} L${-head},${head * 0.45} Z`, fill: color,
+    transform: `translate(${at(start + turn)}) rotate(${deg})`,
+  }));
 }
 
 function renderMap(edges) {
@@ -1459,22 +1652,28 @@ function renderMap(edges) {
   // Observation lines (drawn first, under the points).
   const obsGroup = document.createElementNS(svgns, "g");
   obsGroup.setAttribute("stroke-width", "1");
+  const arrows = svgEl("g", {});
+  const showArrows = $("showArrows").checked;
+  const screenOf = (id) => (pts[id] && hasPosition(pts[id]) ? toScreen(pts[id].easting, pts[id].northing) : null);
+  const anglesAt = {}; // how many angles are already drawn at each station
   state.observations.forEach((o) => {
-    const pairs = o.obs_type === "angle"
-      ? [[o.from_point, o.to_point], [o.from_point, o.at_point]]
-      : [[o.from_point, o.to_point]];
-    pairs.forEach(([a, b]) => {
-      if (!pts[a] || !pts[b] || pts[a].easting == null || pts[b].easting == null) return;
-      const [x1, y1] = toScreen(pts[a].easting, pts[a].northing);
-      const [x2, y2] = toScreen(pts[b].easting, pts[b].northing);
-      const line = document.createElementNS(svgns, "line");
-      line.setAttribute("x1", x1); line.setAttribute("y1", y1);
-      line.setAttribute("x2", x2); line.setAttribute("y2", y2);
-      line.setAttribute("stroke", OBS_COLORS[o.obs_type] || "#999");
-      line.setAttribute("stroke-width", "1.1");
-      line.setAttribute("opacity", "0.55");
-      obsGroup.appendChild(line);
+    const color = o.enabled === false ? UNUSED_COLOR : OBS_COLORS[o.obs_type] || "#999";
+    const from = screenOf(o.from_point), to = screenOf(o.to_point);
+    const foresight = o.obs_type === "angle" ? screenOf(o.at_point) : null;
+    [to, foresight].forEach((end) => {
+      if (!from || !end) return;
+      obsGroup.appendChild(svgEl("line", {
+        x1: from[0], y1: from[1], x2: end[0], y2: end[1], stroke: color, "stroke-width": 1.1, opacity: 0.55,
+      }));
     });
+    if (!showArrows || !from || !to) return;
+    if (o.obs_type !== "angle") {
+      // Different spots, so a distance and an azimuth on the same line both show, in either direction.
+      drawLineArrow(arrows, from, to, o.obs_type === "distance" ? 0.36 : 0.46, color);
+    } else if (foresight) {
+      const nth = (anglesAt[o.from_point] = (anglesAt[o.from_point] || 0) + 1);
+      drawAngleArrow(arrows, from, to, foresight, 24 + 8 * (nth - 1), color);
+    }
   });
   const mapEdges = edges.filter((o) => hasPosition(pts[o.from_point]) && hasPosition(pts[o.to_point]));
   mapEdges.forEach((o) => {
@@ -1482,11 +1681,12 @@ function renderMap(edges) {
     const [x2, y2] = toScreen(pts[o.to_point].easting, pts[o.to_point].northing);
     // Dashed, so a distance measured along the same line still shows through.
     obsGroup.appendChild(svgEl("line", {
-      x1, y1, x2, y2, stroke: o.enabled === false ? "#9aa5ad" : OBS_COLORS.leveling,
+      x1, y1, x2, y2, stroke: o.enabled === false ? UNUSED_COLOR : OBS_COLORS.leveling,
       "stroke-width": 1.8, "stroke-dasharray": "6 6",
     }));
   });
   world.appendChild(obsGroup);
+  world.appendChild(arrows);
 
   // Points (drawn before ellipses, so a small ellipse near marker size is
   // never fully hidden underneath an opaque point marker).
@@ -1498,6 +1698,7 @@ function renderMap(edges) {
     const label = document.createElementNS(svgns, "text");
     label.setAttribute("x", x + 8); label.setAttribute("y", y - 8);
     label.setAttribute("font-size", "12"); label.setAttribute("fill", "#1a2228");
+    label.setAttribute("stroke", "#fcfdfd"); label.setAttribute("stroke-width", "3"); label.setAttribute("paint-order", "stroke");
     label.textContent = id;
     g.appendChild(label);
     world.appendChild(g);
@@ -1538,9 +1739,10 @@ function renderLegend(extraNotes, hasLeveling) {
   setLegend([
     ["Fixed point", "#103049"],
     ["Free point", "#1b8a8a"],
-    ["Distance obs.", OBS_COLORS.distance],
-    ["Azimuth obs.", OBS_COLORS.azimuth],
-    ["Angle obs.", OBS_COLORS.angle],
+    ["Distance (From → To)", OBS_COLORS.distance],
+    ["Azimuth (From → To)", OBS_COLORS.azimuth],
+    ["Angle (backsight → foresight)", OBS_COLORS.angle],
+    ...(state.observations.some((o) => o.enabled === false) ? [["Not used", UNUSED_COLOR]] : []),
     ...(hasLeveling ? [["Leveling run (dashed)", OBS_COLORS.leveling]] : []),
     ["Error ellipse (exaggerated)", "#b3261e"],
   ], extraNotes);
@@ -1569,6 +1771,7 @@ function resetPlotView() {
   applyViewTransform();
 }
 
+$("showArrows").addEventListener("change", renderPlot);
 $("resetViewBtn").addEventListener("click", resetPlotView);
 $("plotMode").addEventListener("change", (e) => setPlotMode(e.target.value));
 

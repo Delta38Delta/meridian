@@ -1,5 +1,5 @@
 """Writes examples/meridian_template.xlsx, the blank workbook behind the
-import panel's "Get blank Excel template" button.
+Import screen's "Get blank Excel template" button.
 
 Usage: python scripts/generate_template.py
 """

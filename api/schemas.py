@@ -67,7 +67,7 @@ class AdjustOptions(BaseModel):
 
 
 class ProjectSettingsIn(BaseModel):
-    """Project-level settings, set once on Meridian's start page and sent
+    """Project-level settings, set once on Meridian's Settings screen and sent
     with every adjustment run -- see engine/project.py ProjectSettings for
     what each field means and why confidence_level/chi_square_significance
     (in AdjustOptions, not here) are kept separate from each other."""
@@ -126,6 +126,7 @@ class LevelNetworkIn(BaseModel):
 
 class LevelAdjustRequest(BaseModel):
     network: LevelNetworkIn
+    options: AdjustOptions = AdjustOptions()  # only chi_square_significance applies
     project: ProjectSettingsIn = ProjectSettingsIn()  # error-model defaults, name and linear unit apply
 
 

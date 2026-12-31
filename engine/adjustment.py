@@ -203,7 +203,7 @@ class AdjustmentEngine:
             if constant is None and ppm is None:
                 raise ValueError(
                     f"Observation {obs.id}: no std_dev given, and the project has no default "
-                    "distance error model configured (set one on the project start page)"
+                    "distance error model configured (set one on the Settings screen)"
                 )
             sd = (constant or 0.0) + (ppm or 0.0) * 1e-6 * obs.value
             centering = s.instrument_centering_std_dev
@@ -226,7 +226,7 @@ class AdjustmentEngine:
             if sd is None:
                 raise ValueError(
                     f"Observation {obs.id}: no std_dev given, and the project has no default "
-                    "azimuth precision configured (set one on the project start page)"
+                    "azimuth precision configured (set one on the Settings screen)"
                 )
             return sd, AngleUnit.SECONDS
         direction = s.instrument_direction_std_dev_arcsec
@@ -241,7 +241,7 @@ class AdjustmentEngine:
         if sd is None:
             raise ValueError(
                 f"Observation {obs.id}: no std_dev given, and the project has no default "
-                "angle precision configured (set one on the project start page)"
+                "angle precision configured (set one on the Settings screen)"
             )
         return sd, AngleUnit.SECONDS
 

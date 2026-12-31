@@ -217,7 +217,7 @@ class LevelAdjustmentEngine:
         if sd is None:
             raise ValueError(
                 f"Level observation {obs.id}: no std_dev given, and the project has no default "
-                "leveling error model configured (set one on the project start page)"
+                "leveling error model configured (set one on the Settings screen)"
             )
         return sd
 

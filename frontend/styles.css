@@ -125,6 +125,18 @@ td input, td select { width: 100%; min-width: 70px; border: 1px solid transparen
 .unit-notice { display: flex; align-items: center; gap: 12px; margin: 12px 0; padding: 10px 14px; background: var(--teal-light); border-radius: 6px; font-size: 0.9rem; }
 .unit-notice[hidden] { display: none; }
 td input:focus, td select:focus { border-color: var(--teal); outline: none; background: #fff; }
+.move-cell { width: 1%; padding-left: 2px; padding-right: 0; }
+.row-move { color: var(--muted); background: none; border: none; border-radius: 4px; padding: 3px 6px; font-size: 1rem; line-height: 1; cursor: grab; touch-action: none; }
+.row-move:hover, .row-move:focus-visible { background: var(--teal-light); color: var(--navy); }
+.row-moving td { background: var(--teal-light); }
+.moving-row, .moving-row * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
+.row-actions { width: 1%; }
+.row-lock, .table-lock { color: var(--muted); background: none; border: none; border-radius: 4px; padding: 3px 5px; cursor: pointer; vertical-align: middle; }
+.row-lock:hover, .table-lock:hover { background: var(--teal-light); color: var(--navy); }
+.row-lock svg, .table-lock svg { width: 14px; height: 14px; display: block; }
+.row-lock[aria-pressed="true"], .table-lock[aria-pressed="true"] { color: var(--navy); }
+.row-locked td input, .row-locked td select { background: none; color: var(--ink); -webkit-text-fill-color: currentColor; opacity: 1; cursor: not-allowed; }
+.row-delete:disabled { opacity: 0.25; cursor: not-allowed; }
 .row-delete { color: var(--danger); background: none; border: none; cursor: pointer; font-size: 0.9rem; }
 td input.field-error { border-color: var(--danger); background: var(--flag-bg); }
 

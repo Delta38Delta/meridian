@@ -35,7 +35,8 @@ from engine.leveling import LevelAdjustmentEngine, LevelObservation
 from engine.model import AngleUnit, Network, Observation, ObservationType, Point, PointKind
 from engine.project import AngularDisplayUnit, LinearUnit, ProjectSettings
 from engine.report import (
-    explain_adjustment, explain_level_adjustment, generate_level_report, generate_report,
+    adjustment_settings, explain_adjustment, explain_level_adjustment, generate_level_report,
+    generate_report, level_settings,
 )
 from engine.traverse import compute_loop_closure, expand_traverse
 from .schemas import (
@@ -251,6 +252,7 @@ def adjust(req: AdjustRequest) -> dict:
         angular_display_unit=project_settings.angular_display_unit,
         linear_unit=project_settings.linear_unit,
         explanation=explanation,
+        settings=adjustment_settings(project_settings, engine),
     )
     return {"result": to_jsonable(result), "report": report_text, "failure": to_jsonable(explanation)}
 
@@ -319,13 +321,15 @@ def level_adjust(req: LevelAdjustRequest) -> dict:
     except NetworkValidationError as exc:
         raise HTTPException(status_code=422, detail={"errors": exc.errors}) from exc
 
-    project_settings = _project_settings_from_schema(req.project)
+    project_settings = _project_settings_from_schema(
+        req.project, chi_square_significance=req.options.chi_square_significance
+    )
     engine = LevelAdjustmentEngine(network, project_settings=project_settings)
     result = engine.run()
     explanation = explain_level_adjustment(result, project_settings.linear_unit)
     report_text = generate_level_report(
         network, result, project_name=req.project.name, linear_unit=project_settings.linear_unit,
-        explanation=explanation,
+        explanation=explanation, settings=level_settings(project_settings),
     )
     return {"result": to_jsonable(result), "report": report_text, "failure": to_jsonable(explanation)}
 

@@ -2,7 +2,7 @@
 and default a priori instrument error models.
 
 None of this is per-point or per-observation (see engine/model.py for
-those) -- it is set once for the whole project, on Meridian's "start page"
+those) -- it is set once for the whole project, on Meridian's Settings screen
 (see frontend/index.html), and applies to every adjustment run against it.
 
 `linear_unit` and `angular_display_unit` only affect how reports are
